@@ -44,10 +44,12 @@ const DELIVERY = 'Furious, sarcastic and smug. A small, short-tempered creature 
   + 'unhurried, with weight on every word.';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// PASTE YOUR OPENAI KEY BETWEEN THE QUOTES BELOW, then save the file. That's it.
-//   const BAKED_KEY = 'sk-proj-xxxxxxxxxxxxxxxx';
-// Leave it empty to use openai-key.txt or the OPENAI_API_KEY variable instead.
-// Anyone who gets this folder gets your key, so don't share it or commit it publicly.
+// LEAVE THIS EMPTY. Put your key in `openai-key.txt` instead — that file is
+// gitignored, so it can never be uploaded by accident.
+//
+// A key typed in here WOULD get committed and published for the world to see,
+// and anyone who found it could spend your credit. There is no safe way to ship
+// a working key inside an app: whatever reaches someone's computer, they can read.
 const BAKED_KEY = '';
 // ─────────────────────────────────────────────────────────────────────────────
 

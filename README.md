@@ -43,12 +43,17 @@ Prick speaks using your own OpenAI account. He improvises his lines — nothing 
 and the audio is pitched up 50% so he sounds like a small furious thing.
 
 ### Setting it up
-1. Make a file called **`openai-key.txt`** in this folder.
-2. Paste your OpenAI API key into it. Nothing else — just the key.
+1. Rename **`openai-key.example.txt`** to **`openai-key.txt`**.
+2. Replace its contents with your OpenAI API key — nothing else, just the key.
+   Get one at https://platform.openai.com/api-keys
 3. Start him up. The tray menu will say **Voice: on (ash)**.
 
-That file is gitignored, so your key never leaves your machine. You can use the
-`OPENAI_API_KEY` environment variable instead if you prefer.
+`openai-key.txt` is gitignored, so your key stays on your machine and can't be
+committed by accident. You can use the `OPENAI_API_KEY` environment variable instead
+if you prefer. Everyone runs Prick on their own key and pays only for their own usage.
+
+> **Never put a key inside the code.** Anything shipped to someone's computer can be
+> read by them, so there is no safe way to bundle a working key into an app.
 
 **No key?** He still works perfectly — he just shouts wordlessly instead of speaking.
 
