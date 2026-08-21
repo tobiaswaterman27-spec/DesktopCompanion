@@ -1,0 +1,495 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Prick — Rig</title>
+<style>
+  /* DESKTOP APP MODE: fully transparent window, only Prick shows. */
+  html,body{margin:0;background:transparent;font-family:system-ui,sans-serif;color:#1d2a20;
+    -webkit-text-size-adjust:100%;overflow:hidden;-webkit-user-select:none;user-select:none;}
+  .wrap{display:flex;flex-direction:column;align-items:center;gap:0;padding:0;}
+  /* the stage is invisible; dragging Prick moves the whole window around the desktop */
+  .stage{background:transparent;border:0;border-radius:0;padding:0;touch-action:none;overflow:visible;
+    position:relative;z-index:1;-webkit-app-region:drag;}
+  svg{display:block;width:240px;height:276px;overflow:visible;-webkit-app-region:drag;}
+  /* control panel hidden in app mode (kept in the DOM so the rig script still wires up) */
+  .panel{display:none;}
+  .hint{display:none;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="stage" id="stage">
+    <svg id="prick" viewBox="0 0 400 460">
+      <defs>
+        <clipPath id="clipL"><ellipse id="clipLe" cx="173" cy="210" rx="23" ry="26"/></clipPath>
+        <clipPath id="clipR"><ellipse id="clipRe" cx="227" cy="210" rx="23" ry="26"/></clipPath>
+      </defs>
+      <g id="body">
+        <!-- arms: ONE continuous centerline per arm, drawn as a thick black stroke under a thick
+             green stroke (round joins + caps). The green lives INSIDE the black stroke by
+             construction, so the border is always closed and the fill can never leak out — in any
+             pose. The round join at the elbow reads as a smooth connected joint; the hand is a
+             round cap. Roots sit under the trunk (drawn after) so they're hidden. d= is rebuilt
+             each frame from the shoulder + elbow angles. -->
+        <!-- Two-bone arm. Bicep (base) = shoulder->elbow, forearm (top) = elbow->hand. Painted as
+             a black stroke under a green stroke, ordered bicepBlack, foreBlack, bicepGreen,
+             foreGreen: black-on-black / green-on-green never seam, so the connected arm is one
+             sealed shape that bends at the elbow with no gap. The forearm's two paths can be moved
+             to the front layer on their own, so only the TOP of the arm ever crosses the face; the
+             bicep base always stays behind the body. d= rebuilt each frame in world coords. -->
+        <g id="armBack">
+          <g id="armL">
+            <path id="armLbk" fill="none" stroke="#1d2a20" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
+            <path id="armLfk" fill="none" stroke="#1d2a20" stroke-width="38" stroke-linecap="round" stroke-linejoin="round"/>
+            <path id="armLbg" fill="none" stroke="#54c56a" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+            <path id="armLfg" fill="none" stroke="#54c56a" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+            <path id="elbowL" fill="none" stroke="#54c56a" stroke-width="34" stroke-linecap="round"/>
+          </g>
+          <g id="armR">
+            <path id="armRbk" fill="none" stroke="#1d2a20" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
+            <path id="armRfk" fill="none" stroke="#1d2a20" stroke-width="38" stroke-linecap="round" stroke-linejoin="round"/>
+            <path id="armRbg" fill="none" stroke="#54c56a" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+            <path id="armRfg" fill="none" stroke="#54c56a" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+            <path id="elbowR" fill="none" stroke="#54c56a" stroke-width="34" stroke-linecap="round"/>
+          </g>
+        </g>
+        <!-- trunk -->
+        <path id="trunk" stroke="#1d2a20" stroke-width="6" stroke-linejoin="round" fill="#54c56a" d="M200 84 C176 84 150 100 150 150 L150 300 Q150 330 170 332 L230 332 Q250 330 250 300 L250 150 C250 100 224 84 200 84 Z"/>
+        <g stroke="#38a457" stroke-width="5" fill="none" stroke-linecap="round" opacity="0.5">
+          <path d="M200 108 L200 300"/><path d="M168 300 Q160 210 168 130"/><path d="M232 300 Q240 210 232 130"/>
+        </g>
+        <!-- mustache + beard -->
+        <g stroke="#ffcf2e" stroke-width="4" stroke-linecap="round">
+          <path d="M200 240 L200 249"/><path d="M207 241 L208 250"/><path d="M193 241 L192 250"/>
+          <path d="M214 242 L216 251"/><path d="M186 242 L184 251"/><path d="M221 244 L224 253"/>
+          <path d="M179 244 L176 253"/><path d="M228 247 L232 255"/><path d="M172 247 L168 255"/>
+          <path d="M236 259 L239 268"/><path d="M164 259 L161 268"/>
+          <path d="M200 278 L200 289"/><path d="M208 278 L209 289"/><path d="M192 278 L191 289"/>
+          <path d="M216 279 L217 290"/><path d="M184 279 L183 290"/><path d="M224 280 L226 290"/>
+          <path d="M176 280 L174 290"/><path d="M232 283 L235 293"/><path d="M168 283 L165 293"/>
+          <path d="M200 298 L200 309"/><path d="M208 298 L209 309"/><path d="M192 298 L191 309"/>
+          <path d="M216 299 L217 309"/><path d="M184 299 L183 309"/><path d="M223 301 L225 310"/>
+          <path d="M177 301 L175 310"/><path d="M200 315 L200 325"/><path d="M208 315 L209 325"/><path d="M192 315 L191 325"/>
+        </g>
+        <!-- front-of-body arm layer: during ragdoll an arm can be re-parented here so it swings
+             ACROSS the torso; it still stays behind the face (brows/eyes/mouth). -->
+        <g id="armFront"></g>
+        <g stroke="#141414" stroke-width="8" stroke-linecap="round" fill="none">
+          <path id="browL" d="M156 172 L196 184"/><path id="browR" d="M244 172 L204 184"/>
+        </g>
+        <g id="face"></g>
+        <path id="pot" stroke="#1d2a20" stroke-width="6" stroke-linejoin="round" fill="#d9743f" d="M142 357 C132 399 164 439 186 439 L214 439 C236 439 268 399 258 357 Z"/>
+        <rect id="potrim" stroke="#1d2a20" stroke-width="6" x="124" y="328" width="152" height="34" rx="17" fill="#e6864a"/>
+      </g>
+    </svg>
+  </div>
+  <div class="panel">
+    <div class="row"><button id="autoBtn">Auto ▶</button><button id="walkBtn">Walk</button>
+      <button id="blinkBtn">Blink (hold)</button><button id="speakBtn">Speak</button><button id="shoutBtn">Shout</button></div>
+    <h3>Eyes</h3><div class="row" id="eyeBtns"></div>
+    <h3>Mouth</h3><div class="row" id="mouthBtns"></div>
+    <div class="hint"><b>Drag his body</b> (trunk/pot) to yank him around — ragdoll. <b>Drag an arm</b> to pose it. Tap eye/mouth states to morph. Hold <b>Blink</b> to keep eyes shut.</div>
+  </div>
+</div>
+<script>
+const NS="http://www.w3.org/2000/svg";
+const OUT="#1d2a20",GREEN="#54c56a",WHITE="#fff",DARK="#14201a";
+function el(t,a){const n=document.createElementNS(NS,t);for(const k in a)n.setAttribute(k,a[k]);return n;}
+const svg=document.getElementById("prick"),face=document.getElementById("face"),bodyG=document.getElementById("body");
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const rand=(a,b)=>a+Math.random()*(b-a);
+
+/* ================= EYES ================= */
+const baseEye={lidTop:0,lidBot:0,slant:0,pr:9,sx:1,sy:1,aN:1,aH:0,aD:0,speed:14};
+const EYE={ open:{}, angry:{lidTop:0.2,slant:1,speed:20}, wide:{pr:6,sx:1.1,sy:1.16,speed:20},
+  squint:{lidTop:0.42,lidBot:0.32,speed:16}, half:{lidTop:0.5,speed:9},
+  dead:{lidTop:0.55,lidBot:0.12,pr:4,speed:9}, dilated:{pr:14,speed:20},
+  closed:{lidTop:0.53,lidBot:0.53,speed:24}, happy:{aN:0,aH:1,speed:16}, dizzy:{aN:0,aD:1,speed:14} };
+const eyePreset=k=>Object.assign({},baseEye,EYE[k]||{});
+function makeEye(cx,side,clip){
+  const g=el("g",{}),gN=el("g",{});
+  const white=el("ellipse",{cx,cy:210,fill:WHITE,stroke:OUT,"stroke-width":5});
+  const gc=el("g",{"clip-path":`url(#${clip})`});
+  const pupil=el("circle",{fill:OUT}),topLid=el("polygon",{fill:GREEN}),topLine=el("line",{stroke:OUT,"stroke-width":5});
+  const botLid=el("rect",{fill:GREEN}),botLine=el("line",{stroke:OUT,"stroke-width":5});
+  gc.append(pupil,topLid,topLine,botLid,botLine);
+  const outline=el("ellipse",{cx,cy:210,fill:"none",stroke:OUT,"stroke-width":5});
+  gN.append(white,gc,outline);
+  const happy=el("path",{stroke:OUT,"stroke-width":5,fill:"none","stroke-linecap":"round",d:`M${cx-20} 214 q20 -16 40 0`});
+  const dizzy=el("g",{stroke:OUT,"stroke-width":4,"stroke-linecap":"round"});
+  dizzy.append(el("line",{x1:cx-7,y1:203,x2:cx+7,y2:217}),el("line",{x1:cx+7,y1:203,x2:cx-7,y2:217}));
+  g.append(gN,happy,dizzy); face.append(g);
+  return{cx,side,gN,white,outline,pupil,topLid,topLine,botLid,botLine,happy,dizzy,
+    clipEl:document.getElementById(clip==="clipL"?"clipLe":"clipRe")};
+}
+const eyeL=makeEye(173,-1,"clipL"),eyeR=makeEye(227,1,"clipR");
+function renderEye(E,p,off,blink){
+  const cx=E.cx,cy=210,rx=23*p.sx,ry=26*p.sy;
+  E.white.setAttribute("rx",rx);E.white.setAttribute("ry",ry);
+  E.outline.setAttribute("rx",rx);E.outline.setAttribute("ry",ry);
+  E.clipEl.setAttribute("rx",rx);E.clipEl.setAttribute("ry",ry);
+  const top=cy-ry, lt=p.lidTop+(0.53-p.lidTop)*blink, lb=p.lidBot+(0.53-p.lidBot)*blink;
+  const baseY=top+2*ry*lt, sl=p.slant*(1-blink)*2*ry*0.14;   // lid un-tilts as it fully closes
+  let leftY,rightY; if(E.side>0){leftY=baseY+sl;rightY=baseY-sl;}else{leftY=baseY-sl;rightY=baseY+sl;}
+  E.topLid.setAttribute("points",`${cx-rx-2},${top-2} ${cx+rx+2},${top-2} ${cx+rx+2},${rightY} ${cx-rx-2},${leftY}`);
+  E.topLine.setAttribute("x1",cx-rx-2);E.topLine.setAttribute("y1",leftY);E.topLine.setAttribute("x2",cx+rx+2);E.topLine.setAttribute("y2",rightY);
+  const bh=2*ry*lb,by=cy+ry-bh;
+  E.botLid.setAttribute("x",cx-rx-2);E.botLid.setAttribute("y",by);E.botLid.setAttribute("width",2*rx+4);E.botLid.setAttribute("height",bh+2);
+  E.botLine.setAttribute("x1",cx-rx-2);E.botLine.setAttribute("y1",by);E.botLine.setAttribute("x2",cx+rx+2);E.botLine.setAttribute("y2",by);
+  // keep the pupil BELOW the top lid and ABOVE the bottom lid so it never hides behind an eyelid
+  // fit the pupil inside the visible slit between the lids: shrink it if the slit is narrow
+  // (squint), only hide it when the eye is essentially shut.
+  const slitTop=Math.max(leftY,rightY), slitBot=by, slitH=slitBot-slitTop;
+  let pr=p.pr, pvis=1, pcy;
+  if(slitH<6){ pvis=0; pcy=(slitTop+slitBot)/2; }
+  else { pr=clamp(p.pr,3,slitH/2-1); const wantCy=cy+2+off.y*(ry-pr-3); pcy=clamp(wantCy,slitTop+pr+1,slitBot-pr-1); }
+  E.pupil.setAttribute("cx",cx+off.x*(rx-pr-3));E.pupil.setAttribute("cy",pcy);E.pupil.setAttribute("r",pr);E.pupil.setAttribute("opacity",pvis);
+  E.gN.setAttribute("opacity",p.aN);E.happy.setAttribute("opacity",p.aH);E.dizzy.setAttribute("opacity",p.aD);
+}
+
+/* ================= BROWS (independent L/R) ================= */
+const browLd=document.getElementById("browL"),browRd=document.getElementById("browR");
+const BROW={angry:{i:0,o:0},open:{i:-7,o:-3},wide:{i:-14,o:-13},squint:{i:3,o:5},half:{i:-4,o:3},
+  dead:{i:-6,o:2},dilated:{i:-9,o:-9},closed:{i:-3,o:-1},happy:{i:-6,o:-2},dizzy:{i:-3,o:-3}};
+let moodBrow={i:0,o:0};
+const browOff={Li:0,Lo:0,Ri:0,Ro:0};
+const bCur={Li:0,Lo:0,Ri:0,Ro:0}, bTgt={Li:0,Lo:0,Ri:0,Ro:0,speed:12};
+function updateBrowTarget(){bTgt.Li=moodBrow.i+browOff.Li;bTgt.Lo=moodBrow.o+browOff.Lo;bTgt.Ri=moodBrow.i+browOff.Ri;bTgt.Ro=moodBrow.o+browOff.Ro;}
+function renderBrows(){browLd.setAttribute("d",`M156 ${172+bCur.Lo} L196 ${184+bCur.Li}`);browRd.setAttribute("d",`M244 ${172+bCur.Ro} L204 ${184+bCur.Ri}`);}
+
+/* ================= MOUTH (curves + open visemes, no teeth/tongue) ================= */
+const MX=200,MY=266;
+const baseMouth={Lx:-24,Ly:4,C1x:-10,C1y:-8,C2x:4,C2y:0,Rx:24,Ry:-4,oRx:13,oRy:17,aCurve:1,aOpen:0,aGrit:0,speed:14};
+const MOUTH={
+  smug:{}, flat:{Lx:-22,Ly:0,C1x:-8,C1y:0,C2x:8,C2y:0,Rx:22,Ry:0,speed:12},
+  smallfrown:{Lx:-20,Ly:2,C1x:-7,C1y:-8,C2x:7,C2y:-8,Rx:20,Ry:2,speed:14},
+  deepfrown:{Lx:-24,Ly:5,C1x:-8,C1y:-11,C2x:8,C2y:-11,Rx:24,Ry:5,speed:10},
+  smirk:{Lx:-22,Ly:5,C1x:-4,C1y:3,C2x:12,C2y:-6,Rx:24,Ry:-10,speed:15},
+  grin:{Lx:-26,Ly:-2,C1x:-8,C1y:16,C2x:8,C2y:16,Rx:26,Ry:-2,speed:18},
+  grimace:{Lx:-22,Ly:0,C1x:-11,C1y:-9,C2x:0,C2y:9,Rx:22,Ry:-2,speed:14},
+  sigh:{aCurve:0,aOpen:1,oRx:11,oRy:7,speed:9},
+  // visemes
+  mbp:{Lx:-22,Ly:0,C1x:-8,C1y:1,C2x:8,C2y:1,Rx:22,Ry:0,speed:26},
+  ah:{aCurve:0,aOpen:1,oRx:12,oRy:15,speed:26}, aa:{aCurve:0,aOpen:1,oRx:15,oRy:22,speed:28},
+  ee:{aCurve:0,aOpen:1,oRx:17,oRy:6,speed:26}, oh:{aCurve:0,aOpen:1,oRx:11,oRy:14,speed:26},
+  oo:{aCurve:0,aOpen:1,oRx:7,oRy:9,speed:24}, cons:{aCurve:0,aOpen:1,oRx:10,oRy:6,speed:26},
+  shout:{aCurve:0,aOpen:1,oRx:20,oRy:24,speed:28}, o:{aCurve:0,aOpen:1,oRx:8,oRy:9,speed:22},
+  gritted:{aCurve:0,aGrit:1,speed:20}
+};
+const mouthPreset=k=>Object.assign({},baseMouth,MOUTH[k]||{});
+const mCurve=el("path",{fill:"none",stroke:OUT,"stroke-width":7,"stroke-linecap":"round"});
+const mOpen=el("path",{fill:DARK,stroke:OUT,"stroke-width":6,"stroke-linejoin":"round"});
+// gritted teeth (the fun one) — white block + vertical teeth + a split line
+const mGrit=el("g",{});
+mGrit.append(el("rect",{x:MX-24,y:MY-9,width:48,height:18,rx:4,fill:WHITE,stroke:OUT,"stroke-width":5}));
+mGrit.append(el("line",{x1:MX-24,y1:MY,x2:MX+24,y2:MY,stroke:OUT,"stroke-width":4}));
+for(let tx=-16;tx<20;tx+=8) mGrit.append(el("line",{x1:MX+tx,y1:MY-9,x2:MX+tx,y2:MY+9,stroke:OUT,"stroke-width":3}));
+face.append(mOpen,mGrit,mCurve);
+function renderMouth(p){
+  mCurve.setAttribute("d",`M${MX+p.Lx} ${MY+p.Ly} C${MX+p.C1x} ${MY+p.C1y} ${MX+p.C2x} ${MY+p.C2y} ${MX+p.Rx} ${MY+p.Ry}`);
+  mCurve.setAttribute("opacity",p.aCurve);
+  mOpen.setAttribute("d",`M${MX-p.oRx} ${MY} Q${MX} ${MY-p.oRy} ${MX+p.oRx} ${MY} Q${MX} ${MY+p.oRy} ${MX-p.oRx} ${MY} Z`);
+  mOpen.setAttribute("opacity",p.aOpen);
+  mGrit.setAttribute("opacity",p.aGrit);
+}
+
+/* ================= ARMS (two-bone noodle: one continuous stroked centerline) =================
+   Each arm = a polyline shoulder -> elbow -> hand, redrawn each frame and painted as a thick
+   black stroke under a thick green stroke (round join/cap). The green is always inside the black,
+   so the border can never break and green can't leak, at ANY shoulder/elbow angle. The shoulder
+   angle (sL/sR) rotates the whole arm about the shoulder (group transform). The elbow angle
+   (eL/eR) bends the forearm about the elbow (baked into the hand point). Both parts move. */
+const gid=id=>document.getElementById(id);
+const ARM={ L:{g:gid("armL"),bk:gid("armLbk"),fk:gid("armLfk"),bg:gid("armLbg"),fg:gid("armLfg"),disc:gid("elbowL"),shoulder:{x:176,y:210},elbow:{x:96,y:204},restH:{x:96,y:138}},
+  R:{g:gid("armR"),bk:gid("armRbk"),fk:gid("armRfk"),bg:gid("armRbg"),fg:gid("armRfg"),disc:gid("elbowR"),shoulder:{x:224,y:210},elbow:{x:304,y:204},restH:{x:304,y:138}} };
+const armLayer={back:document.getElementById("armBack"),front:document.getElementById("armFront")};
+// only the FOREARM (fk,fg) moves layer; the bicep (bk,bg) always stays behind the body. The elbow
+// disc is a green joint fill that always sits on top of the bicep to hide the elbow seam.
+function setForearmLayer(w,front){const A=ARM[w];
+  if(front){ armLayer.front.appendChild(A.fk); armLayer.front.appendChild(A.fg); armLayer.front.appendChild(A.disc); }
+  else { A.g.appendChild(A.bk);A.g.appendChild(A.fk);A.g.appendChild(A.bg);A.g.appendChild(A.fg);A.g.appendChild(A.disc); } }
+
+const ARMPOSE={ open:{sL:0,eL:0,sR:0,eR:0}, angry:{sL:-6,eL:-10,sR:6,eR:10},
+  wide:{sL:-24,eL:-20,sR:24,eR:20}, squint:{sL:6,eL:8,sR:-6,eR:-8}, half:{sL:12,eL:16,sR:-12,eR:-16},
+  dead:{sL:20,eL:22,sR:-20,eR:-22}, dilated:{sL:-18,eL:-18,sR:18,eR:18}, closed:{sL:0,eL:0,sR:0,eR:0},
+  happy:{sL:-22,eL:-20,sR:22,eR:20}, dizzy:{sL:10,eL:12,sR:-10,eR:-12} };
+let moodArm={sL:-6,eL:-10,sR:6,eR:10};
+const armOff={sL:0,eL:0,sR:0,eR:0};
+const armCur={sL:-8,eL:0,sR:8,eR:0}, armTgt={sL:-8,eL:0,sR:8,eR:0};
+const S_CLAMP=62, E_CLAMP=46;
+function updateArmTarget(){for(const k in moodArm)armTgt[k]=clamp(moodArm[k]+(armOff[k]||0), k[0]==="s"?-S_CLAMP:-E_CLAMP, k[0]==="s"?S_CLAMP:E_CLAMP);}
+const armOver={L:false,R:false}, armRoll={L:false,R:false}, armLyr={L:false,R:false};
+function applyArms(){for(const w of ["L","R"]){const A=ARM[w];
+  // BOTH joints move: bicep swings the whole arm at the shoulder, forearm bends at the elbow.
+  // All in world coords (no transforms) so the forearm can be reparented to the front layer.
+  const sA=armCur["s"+w], eA=armCur["e"+w], S=A.shoulder;
+  const E=rotPt(A.elbow.x,A.elbow.y,S.x,S.y,sA);                 // elbow after shoulder swing
+  const Hl=rotPt(A.restH.x,A.restH.y,A.elbow.x,A.elbow.y,eA);    // bend forearm about elbow (local)
+  const H=rotPt(Hl.x,Hl.y,S.x,S.y,sA);                          // then apply shoulder swing
+  const bd=`M${S.x} ${S.y} L${E.x.toFixed(1)} ${E.y.toFixed(1)}`;
+  const fd=`M${E.x.toFixed(1)} ${E.y.toFixed(1)} L${H.x.toFixed(1)} ${H.y.toFixed(1)}`;
+  A.bk.setAttribute("d",bd); A.bg.setAttribute("d",bd);
+  A.fk.setAttribute("d",fd); A.fg.setAttribute("d",fd);
+  // elbow cover: a short green capsule lying ALONG the bicep (B) at the joint. It hides the bottom
+  // edge of the forearm(A)'s outline where A overlaps B (esp. when A crosses in front), and because
+  // it runs along B at B's width it never pokes past the arm outline (no bump).
+  const bl=Math.hypot(S.x-E.x,S.y-E.y)||1, ux=(S.x-E.x)/bl, uy=(S.y-E.y)/bl;
+  const cx2=E.x+ux*24, cy2=E.y+uy*24;
+  A.disc.setAttribute("d",`M${E.x.toFixed(1)} ${E.y.toFixed(1)} L${cx2.toFixed(1)} ${cy2.toFixed(1)}`);
+  // Only the forearm crosses, and only over the BODY (hand entering the trunk's x-band). Each time
+  // a forearm ENTERS that band, independently reroll front/behind -> not always the same arm/side.
+  const over=H.x>146 && H.x<254 && H.y<300;
+  if(over && !armOver[w]) armRoll[w]=Math.random()<0.5;
+  armOver[w]=over;
+  const front=over && armRoll[w];
+  A.disc.setAttribute("opacity", front?"1":"0");   // cover only needed when A crosses in FRONT; hidden otherwise so it never touches the border in back mode
+  if(front!==armLyr[w]){ armLyr[w]=front; setForearmLayer(w,front); }}}
+
+/* ================= state setters ================= */
+
+const trunkEl=document.getElementById("trunk");
+// SWAY = small idle side-to-side amplitude (the "for fun" wobble). Energetic moods keep this SMALL
+// because their drama comes from the big LEANS instead (see leanLoop).
+const SWAY={angry:1.5,open:3.2,wide:1.5,squint:3,half:3.6,dead:2.6,dilated:1.5,closed:2.8,happy:2.2,dizzy:3.2};
+const BIGMOOD=["angry","wide","dilated"];
+let savedEye="angry", grabbed=false, swayAmp=1.5, swayAmpTgt=1.5, walkOn=false, bigMood=true;
+function setEye(k){savedEye=k; eTgt=eyePreset(k); moodBrow=BROW[k]||BROW.angry; updateBrowTarget();
+  moodArm=ARMPOSE[k]||ARMPOSE.open; updateArmTarget(); if(SWAY[k]!==undefined) swayAmpTgt=SWAY[k];
+  bigMood=BIGMOOD.includes(k); bowlKick(bigMood?4:1.2);}   // energetic moods -> big leans, chill -> tiny kick
+function setMouth(k){mTgt=mouthPreset(k);}
+let eCur=eyePreset("angry"), eTgt=eyePreset("angry");
+let mCur=mouthPreset("smug"), mTgt=mouthPreset("smug");
+
+/* ================= physics / body state ================= */
+// mode: idle | drag | fly | down | recover
+let mode="idle";
+let bodyTilt=0, transX=0, transY=0;        // rendered body offsets (deg, px, px)
+let bodyTiltTgt=0, transXTgt=0, transYTgt=0;
+let angVel=0, velX=0, velY=0, lieTilt=0, downT=0, kick=0;   // kick = reaction tilt impulse from the bowl
+let leanCur=0, leanTgt=0, leanSide=1;                        // leanTgt = big dramatic lean for energetic moods
+const PIVX=200, PIVY=438;                   // pivot at base -> head & pot lean the SAME way
+function bowlKick(scale){ if(mode==="idle") kick=clamp(kick+(Math.random()<.5?-1:1)*scale,-16,16); }
+
+/* ================= tween loop ================= */
+const mouse={x:0,y:0}, sac={x:0,y:0,tx:0,ty:0};
+let blinkAmt=0, blinkTgt=0, breathe=0;
+function lerpO(cur,tgt,dt){const s=tgt.speed||14,k=1-Math.exp(-s*dt);for(const key in cur){if(key==="speed")continue;cur[key]+=(tgt[key]-cur[key])*k;}}
+function ease(cur,tgt,rate,dt){return cur+(tgt-cur)*(1-Math.exp(-rate*dt));}
+let last=performance.now();
+function frame(now){
+  const dt=Math.min(0.05,(now-last)/1000),t=now/1000; last=now;
+  lerpO(eCur,eTgt,dt); lerpO(mCur,mTgt,dt); lerpO(bCur,bTgt,dt);
+  for(const k in armCur)armCur[k]+=(armTgt[k]-armCur[k])*(1-Math.exp(-20*dt));
+  blinkAmt+=(blinkTgt-blinkAmt)*(1-Math.exp(-32*dt));
+  sac.x+=(sac.tx-sac.x)*(1-Math.exp(-7*dt)); sac.y+=(sac.ty-sac.y)*(1-Math.exp(-7*dt));
+  swayAmp=ease(swayAmp,swayAmpTgt,4,dt);
+  kick=ease(kick,0,5,dt);
+  leanCur=ease(leanCur,leanTgt,7,dt);
+  breathe=1+0.014*Math.sin(t*1.7);
+
+  shake=Math.max(0,shake-dt*0.6);
+  if(mode==="fly"){
+    velY+=1150*dt; velY=clamp(velY,-7000,7000);          // real gravity: arc up & come back down
+    transX+=velX*dt; transY+=velY*dt; bodyTilt+=angVel*dt; angVel*=Math.pow(0.93,dt);
+    if(transX<=-360){ transX=-360; velX=Math.abs(velX)*0.55; angVel*=0.6; }   // walls
+    if(transX>=360){ transX=360; velX=-Math.abs(velX)*0.55; angVel*=0.6; }
+    if(transY<=-520){ transY=-520; velY=Math.abs(velY)*0.5; }                  // ceiling
+    if(transY>=0){                                         // FLOOR = his standing level
+      transY=0;
+      if(velY>260) velY=-velY*0.32; else velY=0;           // bounce on a hard landing
+      velX*=Math.pow(0.33,dt);                             // ground friction -> slides then stops
+      angVel*=Math.pow(0.55,dt);
+      if(Math.abs(velX)<26 && Math.abs(velY)<40){ mode="down"; downT=now; lieTilt=(angVel>=0?82:-82);
+        setEye("dizzy"); setMouth("o"); }                   // stopped -> flop over
+    }
+    // arms flail with the flight velocity + spin (more the faster he's going).
+    // BOTH joints whip: the shoulder swings the whole arm, the elbow trails behind it.
+    const lh=clamp(velX*0.05,-90,75), lv=clamp(velY*0.05,-90,75), aw=clamp(angVel*0.03,-40,40);
+    armTgt.sL=clamp(-lh*0.6-lv*0.3-aw*0.5,-S_CLAMP,S_CLAMP); armTgt.sR=clamp(-lh*0.6+lv*0.3-aw*0.5,-S_CLAMP,S_CLAMP);
+    armTgt.eL=clamp(-10-lh*0.7-lv+aw,-E_CLAMP,E_CLAMP); armTgt.eR=clamp(10-lh*0.5+lv+aw,-E_CLAMP,E_CLAMP);
+  } else if(mode==="down"){
+    transY=ease(transY,0,10,dt); bodyTilt=ease(bodyTilt,lieTilt,9,dt);
+    velX*=Math.pow(0.15,dt); transX+=velX*dt;
+    if(now-downT>800){ mode="recover"; setEye("dizzy"); setMouth("flat"); }
+  } else if(mode==="recover"){
+    bodyTilt=ease(bodyTilt,0,6,dt); transX=ease(transX,0,6,dt); transY=ease(transY,0,6,dt);
+    if(Math.abs(bodyTilt)<1.2&&Math.abs(transX)<1.5&&Math.abs(transY)<2){ mode="idle"; grabbed=false; sendArmsBack();
+      if(anger>0.4){ setEye("angry"); setMouth("gritted"); } else { setEye("angry"); setMouth("smug"); } }   // mad if he was thrown/shaken
+  } else { // idle or drag
+    if(mode==="idle"&&!grabbed) anger=Math.max(0,anger-dt*0.12);
+    bodyTilt=ease(bodyTilt,bodyTiltTgt,grabbed?16:8,dt);
+    const pr=mode==="drag"?34:13;                 // tight follow while held -> doesn't slip
+    transX=ease(transX,transXTgt,pr,dt); transY=ease(transY,transYTgt,pr,dt);
+  }
+  let extraTilt=0, extraY=0;
+  if(mode==="idle"){
+    if(walkOn){ extraTilt=9*Math.sin(t*4.7); extraY=-Math.abs(Math.sin(t*4.7))*3.5; }
+    else { extraTilt=0; }   // idle tilt removed
+  }
+  const tilt=bodyTilt+extraTilt;
+  bodyG.setAttribute("transform",
+    `translate(${transX} ${transY+extraY}) rotate(${tilt} ${PIVX} ${PIVY}) translate(${PIVX} ${PIVY}) scale(${2-breathe} ${breathe}) translate(${-PIVX} ${-PIVY})`);
+  const off={x:clamp(mouse.x*0.7+sac.x,-1,1),y:clamp(mouse.y*0.7+sac.y,-1,1)};
+  renderEye(eyeL,eCur,off,blinkAmt); renderEye(eyeR,eCur,off,blinkAmt);
+  renderBrows(); renderMouth(mCur); applyArms();
+  requestAnimationFrame(frame);
+}
+setEye("angry"); requestAnimationFrame(frame);
+
+/* ================= idle life ================= */
+let blinkHeld=false;
+function idle(){return mode==="idle"&&!grabbed;}
+function blinkOnce(){ if(eCur.aN<0.5||blinkHeld||!idle())return; blinkTgt=1; setTimeout(()=>{if(!blinkHeld)blinkTgt=0;},90); }
+(function sb(){setTimeout(()=>{blinkOnce();sb();},rand(2200,5200));})();
+(function sac_(){setTimeout(()=>{ if(Math.random()<0.6){sac.tx=rand(-.5,.5);sac.ty=rand(-.4,.4);}else{sac.tx=0;sac.ty=0;} sac_();},rand(700,2200));})();
+(function browIdle(){setTimeout(()=>{ if(idle()){const s=Math.random()<0.5?"L":"R"; if(Math.random()<0.6){browOff[s+"o"]=rand(-9,0);browOff[s+"i"]=rand(-6,2);}else{browOff.Lo=browOff.Li=browOff.Ro=browOff.Ri=0;} updateBrowTarget();} browIdle();},rand(1000,2800));})();
+// idle arm life: nudge ONE arm at a time (independent per side), shoulder and/or elbow, so the two
+// arms don't move in lockstep. Fires often + wide enough that a forearm sometimes reaches across.
+(function armIdle(){setTimeout(()=>{ if(idle()){const w=Math.random()<0.5?"L":"R";
+    if(Math.random()<0.75) armOff["s"+w]=rand(-16,16);
+    if(Math.random()<0.75) armOff["e"+w]=rand(-26,26);
+    updateArmTarget(); } armIdle();},rand(950,2400));})();
+// big dramatic lean cycle for energetic moods; chill moods just do the tiny sway
+(function leanLoop(){ let delay;
+  if(idle()&&bigMood){ leanSide=-leanSide; leanTgt=leanSide*rand(18,30);
+    setTimeout(()=>{leanTgt=0;}, rand(320,560)); delay=rand(650,1300); }
+  else { leanTgt=0; delay=rand(900,1700); }
+  setTimeout(leanLoop, delay);
+})();
+
+window.addEventListener("mousemove",e=>{const r=svg.getBoundingClientRect();mouse.x=((e.clientX-r.left)/r.width-0.5)*2;mouse.y=((e.clientY-r.top)/r.height-0.5)*2;});
+
+/* ================= speaking ================= */
+const VIS=["mbp","ah","ee","oh","oo","cons","aa"];
+let speaking=false;
+function speak(shout){ if(speaking||grabbed)return; speaking=true; swayAmpTgt=1.4;
+  if(shout){setEye("wide");} else {setEye(savedEye==="angry"?"angry":"open");}
+  let n=6+Math.floor(Math.random()*6);
+  (function step(){ if(n--<=0){setMouth("smug");speaking=false; if(SWAY[savedEye]!==undefined)swayAmpTgt=SWAY[savedEye]; return;}
+    let v=VIS[Math.floor(Math.random()*VIS.length)], p=mouthPreset(v);
+    if(shout&&(v==="ah"||v==="aa"||v==="oh"||v==="ee")){p.oRy*=1.5;p.oRx*=1.2;}
+    mTgt=p; bowlKick(shout?1.4:0.5); setTimeout(step, rand(90,170));
+  })();
+}
+
+/* ================= ragdoll: arm z-order =================
+   During ragdoll each arm is INDEPENDENTLY thrown in front of or behind the torso, so they can
+   cross the body and don't have to match each other. Back at rest so they tuck behind normally. */
+function ragdollArmLayers(){ /* layering is decided per-crossing in applyArms now */ }
+function sendArmsBack(){ for(const w of ["L","R"]){armOver[w]=false;armRoll[w]=false;armLyr[w]=false;setForearmLayer(w,false);} }
+
+/* ================= pointer velocity + anger ================= */
+let pvx=0,pvy=0,plastX=0,plastY=0,plastT=0, hist=[];
+let anger=0, dragTier=-1, lastSgn=0, lastFlipT=0, shake=0;
+function trackVel(cx,cy,now){ const dt=Math.max(0.008,(now-plastT)/1000);
+  pvx=clamp(0.6*pvx+0.4*((cx-plastX)/dt),-4500,4500);
+  pvy=clamp(0.6*pvy+0.4*((cy-plastY)/dt),-4500,4500);
+  plastX=cx; plastY=cy; plastT=now;
+  hist.push({x:cx,y:cy,t:now}); while(hist.length>1 && now-hist[0].t>130) hist.shift(); }
+function flickVel(){ if(hist.length<2) return {vx:0,vy:0};
+  const a=hist[0], b=hist[hist.length-1], dt=Math.max(0.02,(b.t-a.t)/1000);
+  return {vx:(b.x-a.x)/dt, vy:(b.y-a.y)/dt}; }
+function dragFace(tier){ if(tier>=2){setEye("angry");setMouth("shout");}
+  else if(tier>=1){setEye("angry");setMouth("gritted");}
+  else {setEye("squint");setMouth("grimace");} }
+
+/* ================= body ragdoll drag ================= */
+function toSvg(x,y){const p=svg.createSVGPoint();p.x=x;p.y=y;return p.matrixTransform(svg.getScreenCTM().inverse());}
+function rotPt(px,py,cx,cy,deg){const r=deg*Math.PI/180,c=Math.cos(r),s=Math.sin(r),dx=px-cx,dy=py-cy;return{x:cx+dx*c-dy*s,y:cy+dx*s+dy*c};}
+const GRABS=[["angry","shout"],["closed","deepfrown"],["squint","grimace"],["wide","o"],["angry","grimace"],["dead","flat"],["dizzy","o"]];
+function grabFace(){ const g=GRABS[Math.floor(Math.random()*GRABS.length)]; setEye(g[0]); setMouth(g[1]); }
+let bodyDrag=null;
+function startBody(cx,cy){ mode="drag"; grabbed=true; ragdollArmLayers(); dragTier=-1;
+  setEye("squint"); setMouth("grimace");
+  bodyDrag={sx:cx,sy:cy}; plastX=cx;plastY=cy;plastT=performance.now();pvx=0;pvy=0;hist=[{x:cx,y:cy,t:plastT}]; }
+function moveBody(cx,cy){ if(!bodyDrag)return;
+  const r=svg.getBoundingClientRect(), sc=400/r.width;
+  transXTgt=clamp((cx-bodyDrag.sx)*sc,-150,150); transYTgt=clamp((cy-bodyDrag.sy)*sc,-130,130); // follow pointer (up/down too)
+  const speed=Math.hypot(pvx,pvy)*sc, intensity=clamp(speed/2200,0,1);
+  const sgn=Math.sign(pvx); if(sgn&&sgn!==lastSgn){const nt=performance.now(); if(nt-lastFlipT<260)shake=clamp(shake+0.28,0,1); lastFlipT=nt; lastSgn=sgn;}
+  anger=clamp(Math.max(anger,intensity*0.9,shake),0,1);
+  bodyTiltTgt=clamp(-pvx*sc*0.018*(1+intensity*1.5),-42,42);        // reacts MORE the harder you move him
+  const g=1+intensity*1.6;                                          // bigger drag -> bigger arm swing
+  const lh=clamp(pvx*sc*0.055*g,-90,90), lv=clamp(pvy*sc*0.055*g,-90,90);   // vertical drag swings arms up/down too
+  // shoulders swing the whole arm from the body; elbows trail behind -> full ragdoll flail
+  armTgt.sL=clamp(-lh*0.7-lv*0.45,-S_CLAMP,S_CLAMP); armTgt.sR=clamp(-lh*0.7+lv*0.45,-S_CLAMP,S_CLAMP);
+  armTgt.eL=clamp(-10-lh*0.9-lv,-E_CLAMP,E_CLAMP); armTgt.eR=clamp(10-lh*0.5+lv,-E_CLAMP,E_CLAMP);
+  const m=Math.max(intensity,anger), tier=m>0.62?2:(m>0.3?1:0);
+  if(tier!==dragTier){dragTier=tier; dragFace(tier);}
+}
+function endBody(){ if(!bodyDrag)return; bodyDrag=null; dragTier=-1;
+  const r=svg.getBoundingClientRect(), sc=400/r.width, f=flickVel(), spd=Math.hypot(f.vx,f.vy)*sc;
+  if(spd>150){ mode="fly"; ragdollArmLayers(); velX=clamp(f.vx*sc*3.4,-7000,7000); velY=clamp(f.vy*sc*3.4,-7000,7000);
+    angVel=clamp(f.vx*sc*1.7,-1600,1600)+(Math.random()<.5?-200:200);
+    anger=clamp(Math.max(anger,clamp(spd/900,0,1)),0,1);
+    setEye("dizzy"); setMouth("o"); }        // flick -> real fling & spin (harder = faster/more spin)
+  else { mode="recover"; }                    // gentle -> spring back
+}
+for(const id of ["trunk","pot","potrim"]) document.getElementById(id).addEventListener("pointerdown",e=>{e.preventDefault();try{e.currentTarget.setPointerCapture(e.pointerId);}catch(_){} startBody(e.clientX,e.clientY);});
+
+/* ================= arm drag ================= */
+let armDrag=null;
+// grab the forearm(top) half -> bend the elbow; grab the bicep(base) half -> swing the shoulder.
+function startArm(w,cx,cy){const A=ARM[w],p=toSvg(cx,cy);
+  const E=rotPt(A.elbow.x,A.elbow.y,A.shoulder.x,A.shoulder.y,armCur["s"+w]);   // elbow in world
+  const dSh=Math.hypot(p.x-A.shoulder.x,p.y-A.shoulder.y), dEl=Math.hypot(p.x-E.x,p.y-E.y);
+  const joint=(dEl<dSh)?"elbow":"shoulder", pivot=(joint==="shoulder")?A.shoulder:E, key=(joint==="shoulder"?"s":"e")+w;
+  armDrag={key,joint,pivot,startA:Math.atan2(p.y-pivot.y,p.x-pivot.x),startR:armCur[key]};}
+function moveArm(cx,cy){if(!armDrag)return;const p=toSvg(cx,cy);
+  let r=armDrag.startR+(Math.atan2(p.y-armDrag.pivot.y,p.x-armDrag.pivot.x)-armDrag.startA)*180/Math.PI;
+  r=(armDrag.joint==="shoulder")?clamp(r,-S_CLAMP,S_CLAMP):clamp(r,-E_CLAMP,E_CLAMP);
+  armCur[armDrag.key]=armTgt[armDrag.key]=r;}
+for(const w of ["L","R"]){
+  for(const part of [ARM[w].bg,ARM[w].fg]){
+    part.addEventListener("pointerdown",e=>{e.preventDefault();e.stopPropagation();try{e.currentTarget.setPointerCapture(e.pointerId);}catch(_){} startArm(w,e.clientX,e.clientY);});
+  }
+}
+window.addEventListener("pointermove",e=>{trackVel(e.clientX,e.clientY,performance.now());moveArm(e.clientX,e.clientY);moveBody(e.clientX,e.clientY);});
+window.addEventListener("pointerup",()=>{armDrag=null;endBody();});
+window.addEventListener("pointercancel",()=>{armDrag=null;endBody();});
+
+/* ================= buttons ================= */
+const eyeKeys=["open","angry","wide","squint","half","dead","dilated","closed","happy","dizzy"];
+const mouthKeys=["smug","flat","smallfrown","deepfrown","smirk","grin","grimace","sigh","shout","o","gritted"];
+const label={smallfrown:"small frown",deepfrown:"deep frown",o:"small o"};
+const mkBtn=t=>{const n=document.createElement("button");n.textContent=t;return n;};
+eyeKeys.forEach(k=>{const b=mkBtn(k);b.onclick=()=>{if(idle())setEye(k);};document.getElementById("eyeBtns").append(b);});
+mouthKeys.forEach(k=>{const b=mkBtn(label[k]||k);b.onclick=()=>{if(idle())setMouth(k);};document.getElementById("mouthBtns").append(b);});
+
+let auto=null;
+function autoTick(){ if(!idle())return;
+  setEye(eyeKeys[Math.floor(Math.random()*eyeKeys.length)]);
+  setTimeout(()=>{ if(idle()) setMouth(mouthKeys[Math.floor(Math.random()*mouthKeys.length)]); }, rand(80,420));
+  if(Math.random()<0.4) setTimeout(()=>{if(idle())speak(Math.random()<0.3);}, rand(200,600));
+}
+document.getElementById("autoBtn").onclick=function(){
+  if(auto){clearInterval(auto);auto=null;this.classList.remove("on");this.textContent="Auto ▶";}
+  else{this.classList.add("on");this.textContent="Auto ⏸";autoTick();auto=setInterval(autoTick,rand(1500,2400));}
+};
+const walkBtn=document.getElementById("walkBtn");
+walkBtn.onclick=function(){ walkOn=!walkOn; this.classList.toggle("on",walkOn); this.textContent=walkOn?"Walk ⏸":"Walk"; };
+const blinkBtn=document.getElementById("blinkBtn");
+function releaseBlink(){ if(blinkHeld){blinkHeld=false;blinkTgt=0;} }
+blinkBtn.addEventListener("pointerdown",e=>{e.preventDefault();blinkHeld=true;blinkTgt=1;});
+blinkBtn.addEventListener("pointerup",releaseBlink);
+blinkBtn.addEventListener("pointerleave",releaseBlink);
+blinkBtn.addEventListener("pointercancel",releaseBlink);
+window.addEventListener("pointerup",releaseBlink);
+window.addEventListener("pointercancel",releaseBlink);
+window.addEventListener("blur",releaseBlink);
+document.getElementById("speakBtn").onclick=()=>{if(idle())speak(false);};
+document.getElementById("shoutBtn").onclick=()=>{if(idle())speak(true);};
+
+/* ===== DESKTOP APP MODE: run his life automatically (Auto-style, always on) ===== */
+autoTick(); auto=setInterval(autoTick, rand(1500,2400));
+// quit: Esc or Ctrl+Shift+Q (frameless window has no close button)
+window.addEventListener("keydown",e=>{
+  if(e.key==="Escape" || (e.ctrlKey&&e.shiftKey&&(e.key==="Q"||e.key==="q"))){
+    if(window.prick&&window.prick.quit) window.prick.quit();
+  }
+});
+</script>
+</body>
+</html>
