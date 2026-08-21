@@ -13,8 +13,8 @@
   "author": "",
   "license": "MIT",
   "devDependencies": {
-    "electron": "^32.0.0",
-    "electron-builder": "^25.0.0"
+    "electron": "^27.3.11",
+    "electron-builder": "^24.13.3"
   },
   "build": {
     "appId": "com.prick.desktop",
