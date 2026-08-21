@@ -1,27 +1,28 @@
 // Prick — desktop companion. Electron main process.
-// Creates a transparent, frameless, always-on-top window that shows only Prick,
-// and a tray icon to quit. This is milestone 1: he floats on your desktop, is
-// alive (autoplay behaviour), and you can drag him around by grabbing him.
+// A transparent, frameless, always-on-top window that shows only Prick. The main process
+// owns the things only the OS can know: where the real cursor is, how big the screen is,
+// and where Prick's window sits. It streams those to the renderer ~60x/sec and takes back
+// "move me here" / "let clicks through" commands.
 
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, nativeImage } = require('electron');
 const path = require('path');
 
 let win = null;
 let tray = null;
+let tick = null;
 
-const WIN_W = 240;
-const WIN_H = 300;
+const WIN_W = 260;
+const WIN_H = 320;
 
 function createWindow() {
   const primary = screen.getPrimaryDisplay();
-  const { width, height } = primary.workAreaSize;
+  const wa = primary.workArea;
 
   win = new BrowserWindow({
     width: WIN_W,
     height: WIN_H,
-    // bottom-right by default, nudged in from the edge
-    x: width - WIN_W - 30,
-    y: height - WIN_H - 20,
+    x: wa.x + wa.width - WIN_W - 60,
+    y: wa.y + wa.height - WIN_H,          // standing on the "floor"
     transparent: true,
     frame: false,
     resizable: false,
@@ -31,55 +32,84 @@ function createWindow() {
     fullscreenable: false,
     maximizable: false,
     minimizable: false,
-    focusable: true,
+    focusable: true,                       // some Linux WMs drop mouse input on unfocusable windows
+    acceptFirstMouse: true,
     backgroundColor: '#00000000',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      backgroundThrottling: false          // keep animating when unfocused
     }
   });
 
-  // float above normal windows (fullscreen apps aside)
   win.setAlwaysOnTop(true, 'screen-saver');
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  // start click-through; the renderer turns this off the moment the cursor is on his body
+  win.setIgnoreMouseEvents(true, { forward: true });
 
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => {
+    if (tick) { clearInterval(tick); tick = null; }
+    win = null;
+  });
+
+  // stream the world to Prick: real cursor, his window box, and the usable screen area
+  tick = setInterval(() => {
+    if (!win || win.isDestroyed()) return;
+    let cursor;
+    try { cursor = screen.getCursorScreenPoint(); } catch (_) { return; }
+    const display = screen.getDisplayNearestPoint(cursor);
+    const b = win.getBounds();
+    win.webContents.send('prick-tick', {
+      cursor,
+      bounds: b,
+      work: display.workArea
+    });
+  }, 16);
 }
 
 function createTray() {
-  // Uses the app icon if present; falls back to an empty image so it still runs.
-  const { nativeImage } = require('electron');
   const iconPath = path.join(__dirname, 'assets', 'tray.png');
   let image = nativeImage.createFromPath(iconPath);
   if (image.isEmpty()) image = nativeImage.createEmpty();
 
   tray = new Tray(image);
   tray.setToolTip('Prick');
-  const menu = Menu.buildFromTemplate([
-    { label: 'Bring to front', click: () => { if (win) { win.show(); win.setAlwaysOnTop(true, 'screen-saver'); } } },
+  tray.setContextMenu(Menu.buildFromTemplate([
+    {
+      label: 'Come here',
+      click: () => { if (win) win.webContents.send('prick-command', 'come'); }
+    },
+    {
+      label: 'Bring to front',
+      click: () => { if (win) { win.show(); win.setAlwaysOnTop(true, 'screen-saver'); } }
+    },
     { type: 'separator' },
     { label: 'Quit Prick', click: () => app.quit() }
-  ]);
-  tray.setContextMenu(menu);
-  tray.on('click', () => { if (win) win.show(); });
+  ]));
 }
 
-// renderer asks to quit (Esc / Ctrl+Shift+Q)
+// ---- renderer -> OS ----
+ipcMain.on('prick-move', (_e, x, y) => {
+  if (!win || win.isDestroyed()) return;
+  win.setPosition(Math.round(x), Math.round(y));
+});
+
+ipcMain.on('prick-ignore', (_e, ignore) => {
+  if (!win || win.isDestroyed()) return;
+  win.setIgnoreMouseEvents(!!ignore, { forward: true });
+});
+
 ipcMain.on('prick-quit', () => app.quit());
 
 app.whenReady().then(() => {
   createWindow();
   createTray();
-
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
 
-// keep running when the window "closes" — he lives in the tray
-app.on('window-all-closed', (e) => {
-  // do not quit automatically; quit only via tray / shortcut
-});
+app.on('window-all-closed', () => { /* he lives in the tray */ });

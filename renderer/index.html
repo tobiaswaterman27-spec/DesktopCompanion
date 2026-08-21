@@ -6,13 +6,14 @@
 <title>Prick — Rig</title>
 <style>
   /* DESKTOP APP MODE: fully transparent window, only Prick shows. */
-  html,body{margin:0;background:transparent;font-family:system-ui,sans-serif;color:#1d2a20;
+  html,body{margin:0;height:100%;background:transparent;font-family:system-ui,sans-serif;color:#1d2a20;
     -webkit-text-size-adjust:100%;overflow:hidden;-webkit-user-select:none;user-select:none;}
-  .wrap{display:flex;flex-direction:column;align-items:center;gap:0;padding:0;}
+  .wrap{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;
+    height:100%;gap:0;padding:0;}
   /* the stage is invisible; dragging Prick moves the whole window around the desktop */
   .stage{background:transparent;border:0;border-radius:0;padding:0;touch-action:none;overflow:visible;
-    position:relative;z-index:1;-webkit-app-region:drag;}
-  svg{display:block;width:240px;height:276px;overflow:visible;-webkit-app-region:drag;}
+    position:relative;z-index:1;}
+  svg{display:block;width:240px;height:276px;overflow:visible;}
   /* control panel hidden in app mode (kept in the DOM so the rig script still wires up) */
   .panel{display:none;}
   .hint{display:none;}
@@ -482,12 +483,242 @@ window.addEventListener("blur",releaseBlink);
 document.getElementById("speakBtn").onclick=()=>{if(idle())speak(false);};
 document.getElementById("shoutBtn").onclick=()=>{if(idle())speak(true);};
 
-/* ===== DESKTOP APP MODE: run his life automatically (Auto-style, always on) ===== */
-autoTick(); auto=setInterval(autoTick, rand(1500,2400));
+/* =====================================================================
+   DESKTOP DRIVER — turns the rig into a real desktop pet.
+   The rig keeps doing what it's good at (faces, arms, tilt, ragdoll look);
+   this layer owns where he actually IS on your screen: walking, being
+   picked up, flung, landing, and watching your real cursor.
+   ===================================================================== */
+const OS = window.prick || {};
+
+// park the rig's internal translation — the WINDOW moves instead of the drawing
+transXTgt = 0; transYTgt = 0;
+
+let env=null, started=false;
+let winW=260, winH=320;
+let px=0, py=0;                 // his window position (screen coords, float)
+let vx=0, vy=0;                 // velocity px/s
+let dmode="idle";               // idle | walk | drag | fly | land
+let minX=0, maxX=0, ceilY=0, floorY=0;
+let held=false, grabOff={x:0,y:0}, grabT=0, grabStart={x:0,y:0}, movedWhileHeld=0;
+let curHist=[];                 // real-cursor history -> flick velocity
+let walkTgtX=null, walkFace=1, edgeShyT=0;
+let busyUntil=0;                // don't let random moods stomp a reaction
+let lastT=performance.now();
+let ignoring=null, lastSentX=-1e9, lastSentY=-1e9;
+const GRAV=2400;
+
+const now=()=>performance.now();
+const busy=ms=>{busyUntil=now()+ms;};
+
+/* ---------- world state from the OS ---------- */
+OS.onTick && OS.onTick(data=>{
+  env=data;
+  const b=data.bounds, w=data.work;
+  winW=b.width; winH=b.height;
+  minX=w.x+2; maxX=w.x+w.width-winW-2;
+  ceilY=w.y+2; floorY=w.y+w.height-winH;      // "ground" = bottom of the usable screen
+  if(!started){ px=b.x; py=b.y; started=true; }
+});
+
+OS.onCommand && OS.onCommand(name=>{
+  if(name==="come" && env){ // walk to the cursor
+    walkTgtX=clamp(env.cursor.x-winW/2,minX,maxX); dmode="walk"; walkOn=true;
+    setEye("angry"); setMouth("gritted"); busy(900);
+  }
+});
+
+/* ---------- is the real cursor actually on his body? ---------- */
+function overHim(){
+  if(!env) return false;
+  const b={x:px,y:py,w:winW,h:winH}, c=env.cursor;
+  const lx=c.x-b.x, ly=c.y-b.y;
+  if(lx<0||ly<0||lx>=b.w||ly>=b.h) return false;
+  const el=document.elementFromPoint(lx,ly);
+  return !!(el && el.closest && el.closest("#prick"));
+}
+
+/* ---------- flick velocity from the real cursor ---------- */
+function pushCur(){ if(!env)return; const t=now();
+  curHist.push({x:env.cursor.x,y:env.cursor.y,t});
+  while(curHist.length>1 && t-curHist[0].t>120) curHist.shift(); }
+function flick(){ if(curHist.length<2) return {vx:0,vy:0};
+  const a=curHist[0], b=curHist[curHist.length-1], dt=Math.max(0.02,(b.t-a.t)/1000);
+  return {vx:(b.x-a.x)/dt, vy:(b.y-a.y)/dt}; }
+
+/* ---------- PICK HIM UP (replaces the rig's in-page body drag) ---------- */
+startBody=function(){
+  if(!env) return;
+  held=true; grabbed=true; dmode="drag"; dragTier=-1;
+  grabOff.x=env.cursor.x-px; grabOff.y=env.cursor.y-py;
+  grabStart={x:env.cursor.x,y:env.cursor.y}; grabT=now(); movedWhileHeld=0;
+  curHist=[]; vx=0; vy=0;
+  anger=clamp(anger+0.4,0,1);
+  setEye("angry"); setMouth("gritted"); bowlKick(4); busy(600);
+};
+moveBody=function(){ /* handled in the tick from the real cursor */ };
+startArm=function(){ startBody(); };          // grabbing an arm picks him up too
+
+endBody=function(){
+  if(!held) return;
+  held=false; grabbed=false;
+  const f=flick(), spd=Math.hypot(f.vx,f.vy);
+  const quick=(now()-grabT)<260 && movedWhileHeld<6;
+  if(quick){                                   // that was a CLICK, not a drag -> he's furious
+    dmode=(Math.abs(py-floorY)<2)?"idle":"fly";
+    anger=1; setEye("angry"); setMouth("shout"); speak(true); bowlKick(9); busy(1100);
+    return;
+  }
+  dmode="fly";
+  if(spd>240){                                 // flung
+    vx=clamp(f.vx*1.15,-3200,3200); vy=clamp(f.vy*1.15,-3200,3200);
+    anger=1; setEye("dizzy"); setMouth("o"); ragdollArmLayers(); busy(700);
+  } else { vx=f.vx*0.3; vy=0; }                // just dropped
+};
+
+/* ---------- his own life: wander, edge-shy ---------- */
+function pickWalk(){
+  if(!env) return;
+  const span=maxX-minX; if(span<40) return;
+  let t=minX+Math.random()*span;
+  if(px<minX+80) t=Math.max(t,px+120);          // hugging an edge? head inward
+  if(px>maxX-80) t=Math.min(t,px-120);
+  if(Math.abs(t-px)<70) t=px+(Math.random()<0.5?-1:1)*(120+Math.random()*180);
+  walkTgtX=clamp(t,minX+6,maxX-6);
+  walkFace=Math.sign(walkTgtX-px)||1;
+  dmode="walk"; walkOn=true;
+}
+(function lifeLoop(){
+  setTimeout(()=>{
+    if(dmode==="idle" && !held && now()>busyUntil){
+      const r=Math.random();
+      if(r<0.42) pickWalk();
+      else if(r<0.52){ setEye("half"); setMouth("sigh"); busy(700); }
+      else if(r<0.60){ setEye("angry"); setMouth("gritted"); bowlKick(3); busy(600); }
+    }
+    lifeLoop();
+  }, rand(2600,6200));
+})();
+
+/* ---------- eyes follow your real cursor (sometimes) ---------- */
+let attend=false, attendUntil=0;
+(function glance(){
+  setTimeout(()=>{
+    if(!held && Math.random()<0.45) attendUntil=now()+rand(900,2600);
+    glance();
+  }, rand(1800,5200));
+})();
+
+/* ---------- main desktop tick ---------- */
+function desktopTick(){
+  requestAnimationFrame(desktopTick);
+  if(!env||!started) return;
+  const t=now(), dt=Math.min(0.05,(t-lastT)/1000); lastT=t;
+  const c=env.cursor;
+  pushCur();
+
+  // let clicks through to your apps unless the cursor is actually on him
+  const wantIgnore=!(held||overHim());
+  if(wantIgnore!==ignoring){ ignoring=wantIgnore; OS.setIgnore && OS.setIgnore(wantIgnore); }
+
+  /* --- eyes track the real cursor --- */
+  const hx=px+winW/2, hy=py+winH*0.42;
+  const dist=Math.hypot(c.x-hx,c.y-hy);
+  attend = held || dist<430 || t<attendUntil;
+  const wantX=attend?clamp((c.x-hx)/260,-1,1):0, wantY=attend?clamp((c.y-hy)/240,-1,1):0;
+  const k=1-Math.exp(-(attend?9:3)*dt);
+  mouse.x+=(wantX-mouse.x)*k; mouse.y+=(wantY-mouse.y)*k;
+
+  /* --- being held: he follows your hand and hates it --- */
+  if(held){
+    const nx=c.x-grabOff.x, ny=c.y-grabOff.y;
+    movedWhileHeld=Math.max(movedWhileHeld,Math.hypot(c.x-grabStart.x,c.y-grabStart.y));
+    px=clamp(nx,minX-40,maxX+40); py=clamp(ny,ceilY-40,floorY+10);
+    const f=flick(), spd=Math.hypot(f.vx,f.vy), intensity=clamp(spd/1500,0,1);
+    anger=clamp(Math.max(anger,intensity*0.95),0,1);
+    bodyTiltTgt=clamp(-f.vx*0.014,-42,42);
+    const lh=clamp(f.vx*0.045,-90,90), lv=clamp(f.vy*0.045,-90,90);
+    armTgt.sL=clamp(-lh*0.7-lv*0.45,-S_CLAMP,S_CLAMP); armTgt.sR=clamp(-lh*0.7+lv*0.45,-S_CLAMP,S_CLAMP);
+    armTgt.eL=clamp(-10-lh*0.9-lv,-E_CLAMP,E_CLAMP);   armTgt.eR=clamp(10-lh*0.5+lv,-E_CLAMP,E_CLAMP);
+    const tier=intensity>0.62?2:(intensity>0.3?1:0);   // shaken about -> madder and madder
+    if(tier!==dragTier){ dragTier=tier; dragFace(tier); busy(500); }
+    walkOn=false;
+  }
+
+  /* --- flying / falling --- */
+  else if(dmode==="fly"){
+    vy+=GRAV*dt; px+=vx*dt; py+=vy*dt;
+    if(px<=minX){ px=minX; vx=Math.abs(vx)*0.5; bowlKick(6); }
+    if(px>=maxX){ px=maxX; vx=-Math.abs(vx)*0.5; bowlKick(6); }
+    if(py<=ceilY){ py=ceilY; vy=Math.abs(vy)*0.45; }
+    if(py>=floorY){
+      py=floorY;
+      if(vy>460){ vy=-vy*0.34; vx*=0.72; bowlKick(7); }   // bounce
+      else { vy=0; vx*=Math.pow(0.05,dt); }
+      if(Math.abs(vx)<26&&Math.abs(vy)<40){                // stopped -> get up furious
+        vx=0; vy=0; dmode="land"; edgeShyT=t+520;
+        setEye("dizzy"); setMouth("o"); busy(560);
+      }
+    }
+    grabbed=true;                                        // pause idle timers mid-flight
+    bodyTiltTgt=clamp(-vx*0.02,-46,46);
+    const lh=clamp(vx*0.04,-90,90), lv=clamp(vy*0.04,-90,90);
+    armTgt.sL=clamp(-lh*0.6-lv*0.3,-S_CLAMP,S_CLAMP); armTgt.sR=clamp(-lh*0.6+lv*0.3,-S_CLAMP,S_CLAMP);
+    armTgt.eL=clamp(-10-lh*0.7-lv,-E_CLAMP,E_CLAMP);  armTgt.eR=clamp(10-lh*0.5+lv,-E_CLAMP,E_CLAMP);
+    walkOn=false;
+  }
+
+  /* --- picking himself up off the floor --- */
+  else if(dmode==="land"){
+    bodyTiltTgt=0; walkOn=false; grabbed=true;
+    if(t>edgeShyT){ dmode="idle"; grabbed=false; anger=clamp(anger,0.5,1);
+      setEye("angry"); setMouth("gritted"); speak(true); busy(900); }
+  }
+
+  /* --- waddling somewhere --- */
+  else if(dmode==="walk"){
+    grabbed=false;
+    const spd=64+Math.random()*6;
+    const d=walkTgtX-px, dir=Math.sign(d);
+    px+=dir*spd*dt;
+    // wary of the edges: pull up short, act put out, then turn back
+    const nearEdge=(px<minX+34)||(px>maxX-34);
+    if(nearEdge){
+      px=clamp(px,minX+2,maxX-2);
+      dmode="idle"; walkOn=false; setEye("wide"); setMouth("o"); bowlKick(6); busy(800);
+      walkTgtX=null;
+    } else if(Math.abs(d)<6){ dmode="idle"; walkOn=false; walkTgtX=null; }
+    py=floorY; bodyTiltTgt=0;
+  }
+
+  /* --- standing about --- */
+  else {
+    grabbed=false; walkOn=false; bodyTiltTgt=0;
+    py+=(floorY-py)*(1-Math.exp(-8*dt));
+    px=clamp(px,minX,maxX);
+  }
+
+  // only nudge the real window when he's actually moved
+  if(Math.abs(px-lastSentX)>0.5||Math.abs(py-lastSentY)>0.5){
+    lastSentX=px; lastSentY=py; OS.move && OS.move(px,py);
+  }
+}
+requestAnimationFrame(desktopTick);
+
+/* ---------- his moods keep ticking, but never over a reaction ---------- */
+if(auto){ clearInterval(auto); auto=null; }
+autoTick=function(){
+  if(dmode!=="idle"||held||now()<busyUntil) return;
+  setEye(eyeKeys[Math.floor(Math.random()*eyeKeys.length)]);
+  setTimeout(()=>{ if(dmode==="idle"&&!held) setMouth(mouthKeys[Math.floor(Math.random()*mouthKeys.length)]); }, rand(80,420));
+  if(Math.random()<0.35) setTimeout(()=>{ if(dmode==="idle"&&!held) speak(Math.random()<0.3); }, rand(200,600));
+};
+auto=setInterval(()=>autoTick(), 2200);
+
 // quit: Esc or Ctrl+Shift+Q (frameless window has no close button)
 window.addEventListener("keydown",e=>{
   if(e.key==="Escape" || (e.ctrlKey&&e.shiftKey&&(e.key==="Q"||e.key==="q"))){
-    if(window.prick&&window.prick.quit) window.prick.quit();
+    if(OS.quit) OS.quit();
   }
 });
 </script>
