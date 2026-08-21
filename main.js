@@ -6,7 +6,14 @@
 
 const { app, BrowserWindow, Tray, Menu, ipcMain, screen, nativeImage } = require('electron');
 const path = require('path');
-const voice = require('./voice');
+const fs = require('fs');
+
+// Prick's voice is pre-generated audio bundled with the app. A file:// page can't fetch
+// local files (Chromium blocks it), so the main process reads them and hands them over.
+const VOICE_DIR = path.join(__dirname, 'assets', 'voice');
+let voiceManifest = null;
+try { voiceManifest = JSON.parse(fs.readFileSync(path.join(VOICE_DIR, 'manifest.json'), 'utf8')); }
+catch (_) { voiceManifest = null; }
 
 let win = null;
 let tray = null;
@@ -78,12 +85,9 @@ function createTray() {
 
   tray = new Tray(image);
   tray.setToolTip('Prick');
-  const v = voice.status();
+  const n = voiceManifest ? Object.values(voiceManifest).reduce((a, b) => a + b, 0) : 0;
   tray.setContextMenu(Menu.buildFromTemplate([
-    {
-      label: v.enabled ? 'Voice: on (' + v.voice + ')' : 'Voice: off — no API key',
-      enabled: false
-    },
+    { label: n ? 'Voice: ' + n + ' lines' : 'Voice: not generated yet', enabled: false },
     {
       label: 'Mute', type: 'checkbox', checked: false,
       click: (item) => { if (win) win.webContents.send('prick-command', item.checked ? 'mute' : 'unmute'); }
@@ -113,14 +117,19 @@ ipcMain.on('prick-ignore', (_e, ignore) => {
   win.setIgnoreMouseEvents(!!ignore, { forward: true });
 });
 
-ipcMain.handle('prick-voice-take', (_e, situation) => voice.take(situation));
-ipcMain.handle('prick-voice-status', () => voice.status());
+ipcMain.handle('prick-voice-manifest', () => voiceManifest);
+ipcMain.handle('prick-voice-clip', (_e, cat, idx) => {
+  if (!voiceManifest || !voiceManifest[cat]) return null;
+  const file = path.join(VOICE_DIR, cat, String(idx).padStart(4, '0') + '.mp3');
+  try { return fs.readFileSync(file); } catch (_) { return null; }
+});
 
 ipcMain.on('prick-quit', () => app.quit());
 
 app.whenReady().then(() => {
-  const on = voice.init(app);
-  console.log(on ? '[prick] voice on' : '[prick] voice off — put your key in openai-key.txt');
+  const n = voiceManifest ? Object.values(voiceManifest).reduce((a, b) => a + b, 0) : 0;
+  console.log(n ? '[prick] voice on — ' + n + ' lines'
+                : '[prick] no voice yet — run: node tools/generate-voice.js');
   createWindow();
   createTray();
   app.on('activate', () => {

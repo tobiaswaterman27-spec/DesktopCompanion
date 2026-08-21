@@ -39,31 +39,46 @@ behaviour Director.
 
 ## Voice
 
-Prick speaks using your own OpenAI account. He improvises his lines — nothing is pre-written —
-and the audio is pitched up 50% so he sounds like a small furious thing.
+Prick has a bank of **1000 spoken lines and 102 exclamations**, written by hand and
+voiced with OpenAI TTS (voice "ash"), pitched up 50% so he sounds like a small furious
+thing. His mouth moves in time with the audio.
 
-### Setting it up
-1. Rename **`openai-key.example.txt`** to **`openai-key.txt`**.
-2. Replace its contents with your OpenAI API key — nothing else, just the key.
-   Get one at https://platform.openai.com/api-keys
-3. Start him up. The tray menu will say **Voice: on (ash)**.
+**The audio is generated once and bundled with the app**, which means anyone who
+downloads Prick gets the full voice with **no API key, no account, no internet and no
+cost**. Only whoever builds it needs a key, once.
 
-`openai-key.txt` is gitignored, so your key stays on your machine and can't be
-committed by accident. You can use the `OPENAI_API_KEY` environment variable instead
-if you prefer. Everyone runs Prick on their own key and pays only for their own usage.
+### Generating the audio (one-off)
+1. Put your OpenAI key in **`openai-key.txt`** (gitignored) or set `OPENAI_API_KEY`.
+2. Run it:
+   ```
+   node tools/generate-voice.js
+   ```
+   ~1100 clips, a few minutes, and it's resumable — stop and restart any time and it
+   picks up where it left off. Failed clips are retried on the next run.
+3. That writes `assets/voice/` plus a manifest. Commit that folder and the voice ships
+   with the app.
 
-> **Never put a key inside the code.** Anything shipped to someone's computer can be
-> read by them, so there is no safe way to bundle a working key into an app.
+Until you run it he still works — he just shouts wordlessly.
 
-**No key?** He still works perfectly — he just shouts wordlessly instead of speaking.
+### The lines
+Plain text, one per line, in `lines/`. Edit or add freely, then re-run the generator
+(existing clips are skipped, so only new lines cost anything).
 
-### How it avoids the delay
-Writing a line and generating speech takes a couple of seconds, which would ruin the timing.
-So he thinks ahead: a few lines for each situation are brewed quietly in the background and
-kept warm. Poke him and he fires one back instantly, then quietly brews a replacement.
+| File | What he says |
+|---|---|
+| `clicked.txt` | you poked him |
+| `grabbed.txt` | you picked him up |
+| `shaken.txt` | you're shaking him about |
+| `flung.txt` | mid-air, screaming |
+| `landed.txt` | dragging himself upright |
+| `stormoff.txt` | walking off in a huff |
+| `idle.txt` | muttering to himself |
+| `ignored.txt` | you've left him alone too long |
+| `edge.txt` | he's reached the screen edge |
+| `lore.txt` | the pot, the desert, Gerald |
+| `exclamations.txt` | short barks for impacts and mid-flight |
 
-He has separate lines for being clicked, picked up, shaken about, flung, landing,
-storming off, and being left alone.
+He never plays the same line twice in a row.
 
 ### Tweaking him
 | What | Where |
@@ -71,12 +86,6 @@ storming off, and being left alone.
 | Pitch (default +7 semitones = 50% higher) | `PITCH_SEMITONES` in `renderer/index.html` |
 | Pitch-only vs speeds-up-too | `KEEP_TIMING` in `renderer/index.html` |
 | Quiet gap between lines | `VOICE_GAP_MS` in `renderer/index.html` |
-| His personality / how rude he is | `PERSONA` in `voice.js` |
-| Voice and delivery | `VOICE` / `DELIVERY` in `voice.js` |
+| Voice and delivery | `VOICE` / `DELIVERY` in `tools/generate-voice.js` |
 
 **Mute** him any time from the tray icon.
-
-### Cost
-Every line costs a small amount of your OpenAI credit, since he writes and speaks each one
-fresh. There is a cooldown between lines so he isn't constantly nattering, and muting him
-stops all spending.

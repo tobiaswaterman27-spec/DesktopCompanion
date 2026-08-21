@@ -635,7 +635,8 @@ function pickWalk(){
     if(r<0.42) pickWalk();
     else if(r<0.52){ setEye("half"); setMouth("sigh"); busy(700); }
     else if(r<0.60){ setEye("angry"); setMouth("gritted"); bowlKick(3); busy(600); }
-    else if(r<0.70){ say("idle"); busy(900); }
+    else if(r<0.66){ say("idle"); busy(900); }
+    else if(r<0.72){ say(Math.random()<0.5?"lore":"ignored"); busy(900); }
   }
   lifeLoop(); }, rand(2600,6200)); })();
 
@@ -647,10 +648,12 @@ let attendUntil=0;
 /* ---------- main desktop tick ---------- */
 function desktopTick(){
   requestAnimationFrame(desktopTick);
+  // his mouth is driven by the audio, so keep it going even if world data stalls
+  voiceMouth(now());
   if(!env||!started) return;
   const t=now(), dt=Math.min(0.05,(t-lastT)/1000); lastT=t;
   const c=env.cursor, w=env.work;
-  pushCur(); measureBody(); voiceMouth(t);
+  pushCur(); measureBody();
 
   // limits come from his PAINTED shape, so he really touches the screen edges
   const M=2;
@@ -713,8 +716,8 @@ function desktopTick(){
   else if(dmode==="fly"){
     grabbed=true;
     vy+=GRAV*dt; px+=vx*dt; py+=vy*dt;
-    if(px<=minX){ px=minX; vx=Math.abs(vx)*0.5; bowlKick(6); scream(); }
-    if(px>=maxX){ px=maxX; vx=-Math.abs(vx)*0.5; bowlKick(6); scream(); }
+    if(px<=minX){ px=minX; vx=Math.abs(vx)*0.5; bowlKick(6); scream(); bark(); }
+    if(px>=maxX){ px=maxX; vx=-Math.abs(vx)*0.5; bowlKick(6); scream(); bark(); }
     if(py<=ceilY){ py=ceilY; vy=Math.abs(vy)*0.45; bowlKick(5); }
     if(py>=floorY){
       py=floorY;
@@ -750,7 +753,7 @@ function desktopTick(){
     if(nearEdge){                                          // he meets the edge and recoils
       px=clamp(px,minX,maxX); py=clamp(py,ceilY,floorY);
       dmode="idle"; walkOn=false; setEye("wide"); setMouth("o"); bowlKick(7); busy(800);
-      walkTgtX=null; walkTgtY=null;
+      say("edge"); walkTgtX=null; walkTgtY=null;
     } else if(Math.abs(dX)<6&&Math.abs(dY)<6){ dmode="idle"; walkOn=false; walkTgtX=null; walkTgtY=null; }
     bodyTiltTgt=0;
   }
@@ -780,7 +783,7 @@ const KEEP_TIMING = false;
 const VOICE_GAP_MS = 2600;     // minimum quiet between lines
 
 let actx=null, vSrc=null, vAnalyser=null, vData=null;
-let vSpeaking=false, vMuted=false, lastSpoke=-1e9, vViseme="ah", vVisemeT=0;
+let vSpeaking=false, vMuted=false, lastSpoke=-1e9, lastBark=-1e9, vViseme="ah", vVisemeT=0;
 const VVIS=["ah","ee","oh","oo","aa","cons","mbp"];
 
 function ac(){ return actx || (actx = new (window.AudioContext||window.webkitAudioContext)()); }
@@ -850,23 +853,48 @@ function voiceMouth(t){
   mTgt=p;
 }
 
-/* --- ask the main process for a ready line --- */
+/* --- the line bank: pre-generated audio bundled with the app, so no key, no
+       internet and no waiting. Picks at random and never repeats straight away. --- */
+let BANK=null, recent={};
+(async()=>{ try{ BANK = OS.voiceManifest ? await OS.voiceManifest() : null; }catch(_){ BANK=null; } })();
+
+function pickIndex(cat,count){
+  const seen=recent[cat]||(recent[cat]=[]);
+  let n=0, i;
+  do { i=Math.floor(Math.random()*count); n++; } while(seen.includes(i)&&n<12);
+  seen.push(i); if(seen.length>Math.min(12,Math.floor(count/2))) seen.shift();
+  return i;
+}
+
 async function say(situation, fallbackShout){
   if(vMuted || vSpeaking) return;
   if(now()-lastSpoke<VOICE_GAP_MS) return;
-  lastSpoke=now();
-  let item=null;
-  try{ item = OS.takeVoice ? await OS.takeVoice(situation) : null; }catch(_){}
-  if(!item||!item.audio){                                  // nothing brewed yet -> he just yells
+  // exclamations are short — he can bark one over the top of a longer gap
+  const count = BANK && BANK[situation];
+  if(!count){                                    // no bank yet -> he just yells wordlessly
     if(typeof fallbackShout==="boolean" && !grabbed) speak(fallbackShout);
     return;
   }
+  lastSpoke=now();
   try{
-    const bin=atob(item.audio), arr=new Uint8Array(bin.length);
-    for(let i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i);
-    const raw=await ac().decodeAudioData(arr.buffer);
+    const bytes=await OS.voiceClip(situation,pickIndex(situation,count));
+    if(!bytes) throw 0;
+    const raw=await ac().decodeAudioData(new Uint8Array(bytes).buffer.slice(0));
     playLine(pitchUp(raw));
   }catch(e){ if(typeof fallbackShout==="boolean" && !grabbed) speak(fallbackShout); }
+}
+
+// a quick shout — used mid-flight and on impacts, cuts across whatever he was saying
+async function bark(){
+  if(vMuted || !BANK || !BANK.exclamations) return;
+  if(now()-lastBark<900) return;
+  lastBark=now();
+  try{
+    const bytes=await OS.voiceClip("exclamations",pickIndex("exclamations",BANK.exclamations));
+    if(!bytes) return;
+    const raw=await ac().decodeAudioData(new Uint8Array(bytes).buffer.slice(0));
+    playLine(pitchUp(raw));
+  }catch(e){}
 }
 
 /* ---------- his moods keep ticking, but never over a reaction ---------- */
