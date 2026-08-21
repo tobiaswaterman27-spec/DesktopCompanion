@@ -43,6 +43,14 @@ const DELIVERY = 'Furious, sarcastic and smug. A small, short-tempered creature 
   + 'out through gritted teeth, rising into a shout. British. Speak slowly and deliberately, '
   + 'unhurried, with weight on every word.';
 
+// ─────────────────────────────────────────────────────────────────────────────
+// PASTE YOUR OPENAI KEY BETWEEN THE QUOTES BELOW, then save the file. That's it.
+//   const BAKED_KEY = 'sk-proj-xxxxxxxxxxxxxxxx';
+// Leave it empty to use openai-key.txt or the OPENAI_API_KEY variable instead.
+// Anyone who gets this folder gets your key, so don't share it or commit it publicly.
+const BAKED_KEY = '';
+// ─────────────────────────────────────────────────────────────────────────────
+
 let key = null;
 let queues = {};
 let busy = false;
@@ -51,6 +59,7 @@ let lastError = null;
 let enabled = false;
 
 function loadKey(app) {
+  if (BAKED_KEY && BAKED_KEY.trim()) return BAKED_KEY.trim();
   if (process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim()) {
     return process.env.OPENAI_API_KEY.trim();
   }
