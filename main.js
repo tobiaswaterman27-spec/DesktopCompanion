@@ -11,8 +11,8 @@ let win = null;
 let tray = null;
 let tick = null;
 
-const WIN_W = 260;
-const WIN_H = 320;
+const WIN_W = 560;   // generous margin around him: arms swing wide when flung
+const WIN_H = 500;
 
 function createWindow() {
   const primary = screen.getPrimaryDisplay();

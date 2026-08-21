@@ -8,11 +8,12 @@
   /* DESKTOP APP MODE: fully transparent window, only Prick shows. */
   html,body{margin:0;height:100%;background:transparent;font-family:system-ui,sans-serif;color:#1d2a20;
     -webkit-text-size-adjust:100%;overflow:hidden;-webkit-user-select:none;user-select:none;}
-  .wrap{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;
-    height:100%;gap:0;padding:0;}
-  /* the stage is invisible; dragging Prick moves the whole window around the desktop */
-  .stage{background:transparent;border:0;border-radius:0;padding:0;touch-action:none;overflow:visible;
-    position:relative;z-index:1;}
+  .wrap{position:absolute;left:0;top:0;width:100%;height:100%;}
+  /* he sits centred and near the bottom of a deliberately oversized transparent window,
+     so wide arm swings and big tilts have room and never get clipped */
+  .stage{position:absolute;left:50%;bottom:92px;transform:translateX(-50%);}
+  /* the stage itself is invisible — only Prick paints */
+  .stage{background:transparent;border:0;border-radius:0;padding:0;touch-action:none;overflow:visible;z-index:1;}
   svg{display:block;width:240px;height:276px;overflow:visible;}
   /* control panel hidden in app mode (kept in the DOM so the rig script still wires up) */
   .panel{display:none;}
@@ -502,7 +503,10 @@ let dmode="idle";               // idle | walk | drag | fly | land
 let minX=0, maxX=0, ceilY=0, floorY=0;
 let held=false, grabOff={x:0,y:0}, grabT=0, grabStart={x:0,y:0}, movedWhileHeld=0;
 let curHist=[];                 // real-cursor history -> flick velocity
-let walkTgtX=null, walkFace=1, edgeShyT=0;
+let walkTgtX=null, walkTgtY=null, walkFace=1, edgeShyT=0;
+let BL=0,BR=0,BT=0,BB=0;        // his body's box inside the oversized window
+function measureBody(){ const r=svg.getBoundingClientRect(); BL=r.left; BR=r.right; BT=r.top; BB=r.bottom; }
+measureBody(); window.addEventListener('resize',measureBody);
 let busyUntil=0;                // don't let random moods stomp a reaction
 let lastT=performance.now();
 let ignoring=null, lastSentX=-1e9, lastSentY=-1e9;
@@ -516,14 +520,18 @@ OS.onTick && OS.onTick(data=>{
   env=data;
   const b=data.bounds, w=data.work;
   winW=b.width; winH=b.height;
-  minX=w.x+2; maxX=w.x+w.width-winW-2;
-  ceilY=w.y+2; floorY=w.y+w.height-winH;      // "ground" = bottom of the usable screen
+  // the window is much bigger than he is (room for flailing arms), so derive his limits
+  // from his BODY box — otherwise the empty margin would stop him reaching the screen edges
+  const M=2;
+  minX=w.x+M-BL;  maxX=w.x+w.width-M-BR;
+  ceilY=w.y+M-BT; floorY=w.y+w.height-M-BB;   // "ground" = his feet on the bottom of the screen
   if(!started){ px=b.x; py=b.y; started=true; }
 });
 
 OS.onCommand && OS.onCommand(name=>{
   if(name==="come" && env){ // walk to the cursor
-    walkTgtX=clamp(env.cursor.x-winW/2,minX,maxX); dmode="walk"; walkOn=true;
+    walkTgtX=clamp(env.cursor.x-(BL+BR)/2,minX,maxX);
+    walkTgtY=clamp(env.cursor.y-(BT+BB)/2,ceilY,floorY); dmode="walk"; walkOn=true;
     setEye("angry"); setMouth("gritted"); busy(900);
   }
 });
@@ -585,6 +593,9 @@ function pickWalk(){
   if(px>maxX-80) t=Math.min(t,px-120);
   if(Math.abs(t-px)<70) t=px+(Math.random()<0.5?-1:1)*(120+Math.random()*180);
   walkTgtX=clamp(t,minX+6,maxX-6);
+  // he wanders anywhere on screen — sometimes back down to the bottom, sometimes up it
+  const spanY=Math.max(1,floorY-ceilY);
+  walkTgtY=clamp(Math.random()<0.45?floorY:ceilY+Math.random()*spanY,ceilY+6,floorY);
   walkFace=Math.sign(walkTgtX-px)||1;
   dmode="walk"; walkOn=true;
 }
@@ -678,24 +689,24 @@ function desktopTick(){
   /* --- waddling somewhere --- */
   else if(dmode==="walk"){
     grabbed=false;
-    const spd=64+Math.random()*6;
-    const d=walkTgtX-px, dir=Math.sign(d);
-    px+=dir*spd*dt;
-    // wary of the edges: pull up short, act put out, then turn back
-    const nearEdge=(px<minX+34)||(px>maxX-34);
+    const sx=66, sy=44;                       // he drifts up/down slower than he waddles across
+    const dX=walkTgtX-px, dY=(walkTgtY===null?0:walkTgtY-py);
+    px+=Math.sign(dX)*Math.min(Math.abs(dX),sx*dt);
+    py+=Math.sign(dY)*Math.min(Math.abs(dY),sy*dt);
+    // wary of the edges: pull up short, act put out, then head back
+    const nearEdge=(px<minX+34)||(px>maxX-34)||(py<ceilY+30);
     if(nearEdge){
-      px=clamp(px,minX+2,maxX-2);
+      px=clamp(px,minX+2,maxX-2); py=clamp(py,ceilY+2,floorY);
       dmode="idle"; walkOn=false; setEye("wide"); setMouth("o"); bowlKick(6); busy(800);
-      walkTgtX=null;
-    } else if(Math.abs(d)<6){ dmode="idle"; walkOn=false; walkTgtX=null; }
-    py=floorY; bodyTiltTgt=0;
+      walkTgtX=null; walkTgtY=null;
+    } else if(Math.abs(dX)<6&&Math.abs(dY)<6){ dmode="idle"; walkOn=false; walkTgtX=null; walkTgtY=null; }
+    bodyTiltTgt=0;
   }
 
   /* --- standing about --- */
   else {
     grabbed=false; walkOn=false; bodyTiltTgt=0;
-    py+=(floorY-py)*(1-Math.exp(-8*dt));
-    px=clamp(px,minX,maxX);
+    px=clamp(px,minX,maxX); py=clamp(py,ceilY,floorY);   // he stays where he is; only a throw drops him
   }
 
   // only nudge the real window when he's actually moved
