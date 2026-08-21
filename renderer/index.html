@@ -529,6 +529,8 @@ function measureBody(){
 
 OS.onTick && OS.onTick(d=>{ env=d; if(!started){ px=d.bounds.x; py=d.bounds.y; started=true; } });
 OS.onCommand && OS.onCommand(n=>{
+  if(n==="mute"){ vMuted=true; try{ if(vSrc) vSrc.stop(); }catch(_){} return; }
+  if(n==="unmute"){ vMuted=false; return; }
   if(n==="come" && env){
     walkTgtX=clamp(env.cursor.x-(BL+BR)/2,minX,maxX);
     walkTgtY=clamp(env.cursor.y-(BT+BB)/2,ceilY,floorY);
@@ -562,6 +564,12 @@ svg.addEventListener("pointerdown", e=>{
   if(e.target===svg) return;                       // empty space -> straight through
   if(!env) return;
   e.preventDefault();
+  // Stop the rig's own handlers running. They captured the pointer on the ARM paths, and those
+  // paths get reparented when a forearm crosses his body — which drops the capture, fires
+  // pointercancel, and made him fall out of your hand mid-hold. Capture on the <svg> instead:
+  // it never moves in the DOM, so the grip can't be lost.
+  e.stopPropagation();
+  try{ svg.setPointerCapture(e.pointerId); }catch(_){}
   const id=String(e.target.id||"");
   const part = /^(armL|elbowL)/.test(id) ? "L" : /^(armR|elbowR)/.test(id) ? "R" : "body";
   pending={x:env.cursor.x,y:env.cursor.y,t:now(),part};
@@ -572,13 +580,15 @@ function beginGrab(p){
   grabOff.x=env.cursor.x-px; grabOff.y=env.cursor.y-py;
   hangA=bodyTilt; hangV=0; curHist=[]; vx=0; vy=0;
   anger=clamp(anger+0.4,0,1); scream(); bowlKick(4); busy(600);
+  say("grabbed");
 }
 
 function onClick(){
   clicks = (now()-lastClickT<7000) ? clicks+1 : 1;
   lastClickT=now();
   anger=clamp(anger+0.45,0,1);
-  setEye("angry"); setMouth("shout"); speak(true); bowlKick(9); busy(1000);
+  setEye("angry"); setMouth("shout"); bowlKick(9); busy(1000);
+  say("clicked", true);
   if(clicks>=4) setTimeout(stormOff,900);          // poke him enough and he storms off
 }
 
@@ -589,6 +599,7 @@ function stormOff(){
   walkTgtY=floorY;
   dmode="walk"; walkOn=true; stormUntil=now()+3000;
   setEye("angry"); setMouth("gritted"); busy(2400);
+  say("stormoff");
 }
 
 endBody=function(){
@@ -601,6 +612,7 @@ endBody=function(){
     anger=1; ragdollArmLayers(); }
   else { vx=f.vx*0.3; vy=0; }
   scream();                                        // he screams all the way down
+  if(spd>240) say("flung");
   busy(700);
 };
 
@@ -623,6 +635,7 @@ function pickWalk(){
     if(r<0.42) pickWalk();
     else if(r<0.52){ setEye("half"); setMouth("sigh"); busy(700); }
     else if(r<0.60){ setEye("angry"); setMouth("gritted"); bowlKick(3); busy(600); }
+    else if(r<0.70){ say("idle"); busy(900); }
   }
   lifeLoop(); }, rand(2600,6200)); })();
 
@@ -637,7 +650,7 @@ function desktopTick(){
   if(!env||!started) return;
   const t=now(), dt=Math.min(0.05,(t-lastT)/1000); lastT=t;
   const c=env.cursor, w=env.work;
-  pushCur(); measureBody();
+  pushCur(); measureBody(); voiceMouth(t);
 
   // limits come from his PAINTED shape, so he really touches the screen edges
   const M=2;
@@ -693,6 +706,7 @@ function desktopTick(){
     const tier=intensity>0.62?2:(intensity>0.3?1:0);
     if(tier!==dragTier){ dragTier=tier; if(tier>=2) scream(); else dragFace(tier); busy(500); }
     if(intensity>0.5 && t-lastScream>600) scream();       // shaken about -> keeps screaming
+    if(intensity>0.7) say("shaken");
   }
 
   /* --- flying / falling --- */
@@ -721,7 +735,7 @@ function desktopTick(){
   else if(dmode==="land"){
     bodyTiltTgt=0; walkOn=false; grabbed=true;
     if(t>edgeShyT){ dmode="idle"; grabbed=false; anger=clamp(anger,0.5,1);
-      setEye("angry"); setMouth("gritted"); speak(true); busy(900); }
+      setEye("angry"); setMouth("gritted"); busy(900); say("landed", true); }
   }
 
   /* --- walking --- */
@@ -753,13 +767,115 @@ function desktopTick(){
 }
 requestAnimationFrame(desktopTick);
 
+/* =====================================================================
+   VOICE — plays the lines the main process has brewed, pitched up so he
+   sounds like a small furious thing, with his mouth moving in time.
+   ===================================================================== */
+const PITCH_SEMITONES = 7;     // +7 = 50% higher (1.5x). -12..+12; edit to taste.
+// Straight resampling is mathematically exact and completely clean, but it speeds him up
+// by the same 1.5x. So the voice is GENERATED slow and deliberate on purpose (see the
+// delivery note in voice.js) and the shift brings it back to a brisk, natural pace.
+// Flip this to true for pitch-only, at the cost of some phasiness in the audio.
+const KEEP_TIMING = false;
+const VOICE_GAP_MS = 2600;     // minimum quiet between lines
+
+let actx=null, vSrc=null, vAnalyser=null, vData=null;
+let vSpeaking=false, vMuted=false, lastSpoke=-1e9, vViseme="ah", vVisemeT=0;
+const VVIS=["ah","ee","oh","oo","aa","cons","mbp"];
+
+function ac(){ return actx || (actx = new (window.AudioContext||window.webkitAudioContext)()); }
+
+/* --- pitch shifting (same maths as the pitch lab) --- */
+function resample(buf,r){
+  const n=Math.max(1,Math.floor(buf.length/r));
+  const out=ac().createBuffer(buf.numberOfChannels,n,buf.sampleRate);
+  for(let c=0;c<buf.numberOfChannels;c++){
+    const I=buf.getChannelData(c), O=out.getChannelData(c);
+    for(let i=0;i<n;i++){ const p=i*r, i0=Math.floor(p), f=p-i0;
+      O[i]=(I[i0]||0)*(1-f)+(I[i0+1]||0)*f; }
+  }
+  return out;
+}
+function stretch(buf,F){
+  if(Math.abs(F-1)<1e-4) return buf;
+  const grain=2048, Ha=Math.max(1,Math.round(grain/4)), Hs=Math.max(1,Math.round(Ha*F));
+  const n=Math.max(1,Math.floor(buf.length*F)+grain);
+  const out=ac().createBuffer(buf.numberOfChannels,n,buf.sampleRate);
+  const win=new Float32Array(grain);
+  for(let i=0;i<grain;i++) win[i]=0.5-0.5*Math.cos(2*Math.PI*i/grain);
+  for(let c=0;c<buf.numberOfChannels;c++){
+    const I=buf.getChannelData(c), O=out.getChannelData(c), norm=new Float32Array(n);
+    let a=0,s=0;
+    while(a+grain<buf.length){
+      for(let i=0;i<grain;i++){ const o=s+i; if(o<n){ O[o]+=I[a+i]*win[i]; norm[o]+=win[i]; } }
+      a+=Ha; s+=Hs;
+    }
+    for(let i=0;i<n;i++) if(norm[i]>1e-4) O[i]/=norm[i];
+  }
+  // OLA leaves a grain of tail on the end — trim it so the length really is input*F
+  const want=Math.max(1,Math.floor(buf.length*F));
+  if(want<n){
+    const trimmed=ac().createBuffer(out.numberOfChannels,want,out.sampleRate);
+    for(let c=0;c<out.numberOfChannels;c++) trimmed.getChannelData(c).set(out.getChannelData(c).subarray(0,want));
+    return trimmed;
+  }
+  return out;
+}
+function pitchUp(buf){
+  const r=Math.pow(2,PITCH_SEMITONES/12);
+  return KEEP_TIMING ? resample(stretch(buf,r),r) : resample(buf,r);
+}
+
+/* --- play a line and drive his mouth from how loud it is --- */
+function playLine(audioBuf){
+  const c=ac();
+  try{ if(vSrc) vSrc.stop(); }catch(_){}
+  vSrc=c.createBufferSource(); vSrc.buffer=audioBuf;
+  vAnalyser=c.createAnalyser(); vAnalyser.fftSize=512;
+  vData=new Uint8Array(vAnalyser.fftSize);
+  vSrc.connect(vAnalyser); vAnalyser.connect(c.destination);
+  vSpeaking=true; speaking=true;                 // block the rig's own babble
+  vSrc.onended=()=>{ vSpeaking=false; speaking=false; setMouth("smug"); };
+  vSrc.start();
+}
+function voiceMouth(t){
+  if(!vSpeaking||!vAnalyser) return;
+  vAnalyser.getByteTimeDomainData(vData);
+  let sum=0;
+  for(let i=0;i<vData.length;i++){ const d=(vData[i]-128)/128; sum+=d*d; }
+  const rms=clamp(Math.sqrt(sum/vData.length)*3.2,0,1);
+  if(t-vVisemeT>rand(70,140)){ vVisemeT=t; vViseme=VVIS[Math.floor(Math.random()*VVIS.length)]; }
+  const p=mouthPreset(rms<0.06?"mbp":vViseme);
+  p.oRy*=0.35+rms*1.9; p.oRx*=0.75+rms*0.6; p.aOpen*=clamp(rms*2.4,0,1); p.speed=30;
+  mTgt=p;
+}
+
+/* --- ask the main process for a ready line --- */
+async function say(situation, fallbackShout){
+  if(vMuted || vSpeaking) return;
+  if(now()-lastSpoke<VOICE_GAP_MS) return;
+  lastSpoke=now();
+  let item=null;
+  try{ item = OS.takeVoice ? await OS.takeVoice(situation) : null; }catch(_){}
+  if(!item||!item.audio){                                  // nothing brewed yet -> he just yells
+    if(typeof fallbackShout==="boolean" && !grabbed) speak(fallbackShout);
+    return;
+  }
+  try{
+    const bin=atob(item.audio), arr=new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i);
+    const raw=await ac().decodeAudioData(arr.buffer);
+    playLine(pitchUp(raw));
+  }catch(e){ if(typeof fallbackShout==="boolean" && !grabbed) speak(fallbackShout); }
+}
+
 /* ---------- his moods keep ticking, but never over a reaction ---------- */
 if(auto){ clearInterval(auto); auto=null; }
 autoTick=function(){
-  if(dmode!=="idle"||held||now()<busyUntil) return;
+  if(dmode!=="idle"||held||now()<busyUntil||vSpeaking) return;
   setEye(eyeKeys[Math.floor(Math.random()*eyeKeys.length)]);
   setTimeout(()=>{ if(dmode==="idle"&&!held) setMouth(mouthKeys[Math.floor(Math.random()*mouthKeys.length)]); }, rand(80,420));
-  if(Math.random()<0.35) setTimeout(()=>{ if(dmode==="idle"&&!held) speak(Math.random()<0.3); }, rand(200,600));
+  if(Math.random()<0.35) setTimeout(()=>{ if(dmode==="idle"&&!held&&!vSpeaking) speak(Math.random()<0.3); }, rand(200,600));
 };
 auto=setInterval(()=>autoTick(), 2200);
 

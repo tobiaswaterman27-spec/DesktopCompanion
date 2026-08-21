@@ -36,3 +36,42 @@ Output lands in `dist/`.
 Milestone 1: transparent always-on-top window, Prick alive (autoplay), drag to move.
 Next: full-screen roaming, click-through, real mouse/click/idle reactions, and the
 behaviour Director.
+
+## Voice
+
+Prick speaks using your own OpenAI account. He improvises his lines — nothing is pre-written —
+and the audio is pitched up 50% so he sounds like a small furious thing.
+
+### Setting it up
+1. Make a file called **`openai-key.txt`** in this folder.
+2. Paste your OpenAI API key into it. Nothing else — just the key.
+3. Start him up. The tray menu will say **Voice: on (ash)**.
+
+That file is gitignored, so your key never leaves your machine. You can use the
+`OPENAI_API_KEY` environment variable instead if you prefer.
+
+**No key?** He still works perfectly — he just shouts wordlessly instead of speaking.
+
+### How it avoids the delay
+Writing a line and generating speech takes a couple of seconds, which would ruin the timing.
+So he thinks ahead: a few lines for each situation are brewed quietly in the background and
+kept warm. Poke him and he fires one back instantly, then quietly brews a replacement.
+
+He has separate lines for being clicked, picked up, shaken about, flung, landing,
+storming off, and being left alone.
+
+### Tweaking him
+| What | Where |
+|---|---|
+| Pitch (default +7 semitones = 50% higher) | `PITCH_SEMITONES` in `renderer/index.html` |
+| Pitch-only vs speeds-up-too | `KEEP_TIMING` in `renderer/index.html` |
+| Quiet gap between lines | `VOICE_GAP_MS` in `renderer/index.html` |
+| His personality / how rude he is | `PERSONA` in `voice.js` |
+| Voice and delivery | `VOICE` / `DELIVERY` in `voice.js` |
+
+**Mute** him any time from the tray icon.
+
+### Cost
+Every line costs a small amount of your OpenAI credit, since he writes and speaks each one
+fresh. There is a cooldown between lines so he isn't constantly nattering, and muting him
+stops all spending.

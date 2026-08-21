@@ -6,6 +6,7 @@
 
 const { app, BrowserWindow, Tray, Menu, ipcMain, screen, nativeImage } = require('electron');
 const path = require('path');
+const voice = require('./voice');
 
 let win = null;
 let tray = null;
@@ -77,7 +78,17 @@ function createTray() {
 
   tray = new Tray(image);
   tray.setToolTip('Prick');
+  const v = voice.status();
   tray.setContextMenu(Menu.buildFromTemplate([
+    {
+      label: v.enabled ? 'Voice: on (' + v.voice + ')' : 'Voice: off — no API key',
+      enabled: false
+    },
+    {
+      label: 'Mute', type: 'checkbox', checked: false,
+      click: (item) => { if (win) win.webContents.send('prick-command', item.checked ? 'mute' : 'unmute'); }
+    },
+    { type: 'separator' },
     {
       label: 'Come here',
       click: () => { if (win) win.webContents.send('prick-command', 'come'); }
@@ -102,9 +113,14 @@ ipcMain.on('prick-ignore', (_e, ignore) => {
   win.setIgnoreMouseEvents(!!ignore, { forward: true });
 });
 
+ipcMain.handle('prick-voice-take', (_e, situation) => voice.take(situation));
+ipcMain.handle('prick-voice-status', () => voice.status());
+
 ipcMain.on('prick-quit', () => app.quit());
 
 app.whenReady().then(() => {
+  const on = voice.init(app);
+  console.log(on ? '[prick] voice on' : '[prick] voice off — put your key in openai-key.txt');
   createWindow();
   createTray();
   app.on('activate', () => {
