@@ -14,7 +14,7 @@
   .stage{position:absolute;left:50%;bottom:92px;transform:translateX(-50%);}
   /* the stage itself is invisible — only Prick paints */
   .stage{background:transparent;border:0;border-radius:0;padding:0;touch-action:none;overflow:visible;z-index:1;}
-  svg{display:block;width:240px;height:276px;overflow:visible;}
+  svg{display:block;width:198px;height:228px;overflow:visible;}
   /* control panel hidden in app mode (kept in the DOM so the rig script still wires up) */
   .panel{display:none;}
   .hint{display:none;}
@@ -543,7 +543,8 @@ function overHim(){
   const lx=c.x-b.x, ly=c.y-b.y;
   if(lx<0||ly<0||lx>=b.w||ly>=b.h) return false;
   const el=document.elementFromPoint(lx,ly);
-  return !!(el && el.closest && el.closest("#prick"));
+  // the <svg> root answers for the empty parts of his box — only painted bits of him count
+  return !!(el && el.id!=="prick" && el.closest && el.closest("#prick"));
 }
 
 /* ---------- flick velocity from the real cursor ---------- */
