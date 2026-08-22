@@ -7,7 +7,5 @@ contextBridge.exposeInMainWorld('prick', {
   onCommand: (cb) => ipcRenderer.on('prick-command', (_e, name) => cb(name)),
   move: (x, y) => ipcRenderer.send('prick-move', x, y),
   setIgnore: (ignore) => ipcRenderer.send('prick-ignore', ignore),
-  voiceManifest: () => ipcRenderer.invoke('prick-voice-manifest'),
-  voiceClip: (cat, idx) => ipcRenderer.invoke('prick-voice-clip', cat, idx),
   quit: () => ipcRenderer.send('prick-quit')
 });

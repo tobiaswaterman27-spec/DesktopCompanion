@@ -6,14 +6,7 @@
 
 const { app, BrowserWindow, Tray, Menu, ipcMain, screen, nativeImage } = require('electron');
 const path = require('path');
-const fs = require('fs');
 
-// Prick's voice is pre-generated audio bundled with the app. A file:// page can't fetch
-// local files (Chromium blocks it), so the main process reads them and hands them over.
-const VOICE_DIR = path.join(__dirname, 'assets', 'voice');
-let voiceManifest = null;
-try { voiceManifest = JSON.parse(fs.readFileSync(path.join(VOICE_DIR, 'manifest.json'), 'utf8')); }
-catch (_) { voiceManifest = null; }
 
 let win = null;
 let tray = null;
@@ -85,14 +78,7 @@ function createTray() {
 
   tray = new Tray(image);
   tray.setToolTip('Prick');
-  const n = voiceManifest ? Object.values(voiceManifest).reduce((a, b) => a + b, 0) : 0;
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: n ? 'Voice: ' + n + ' lines' : 'Voice: not generated yet', enabled: false },
-    {
-      label: 'Mute', type: 'checkbox', checked: false,
-      click: (item) => { if (win) win.webContents.send('prick-command', item.checked ? 'mute' : 'unmute'); }
-    },
-    { type: 'separator' },
     {
       label: 'Come here',
       click: () => { if (win) win.webContents.send('prick-command', 'come'); }
@@ -117,22 +103,10 @@ ipcMain.on('prick-ignore', (_e, ignore) => {
   win.setIgnoreMouseEvents(!!ignore, { forward: true });
 });
 
-ipcMain.handle('prick-voice-manifest', () => voiceManifest);
-ipcMain.handle('prick-voice-clip', (_e, cat, idx) => {
-  if (!voiceManifest || !voiceManifest[cat]) return null;
-  const file = path.join(VOICE_DIR, cat, String(idx).padStart(4, '0') + '.mp3');
-  try { return fs.readFileSync(file); } catch (_) { return null; }
-});
-
 ipcMain.on('prick-quit', () => app.quit());
 
 app.whenReady().then(() => {
-  const n = voiceManifest ? Object.values(voiceManifest).reduce((a, b) => a + b, 0) : 0;
-  // print the exact folder, so a "no voice" is never a mystery about WHICH copy is running
-  console.log('[prick] running from : ' + __dirname);
-  console.log('[prick] looking for  : ' + VOICE_DIR);
-  console.log(n ? '[prick] voice on — ' + n + ' lines'
-                : '[prick] NO VOICE in that folder — run ./SETUP.sh here');
+  console.log('[prick] running from ' + __dirname);
   createWindow();
   createTray();
   app.on('activate', () => {

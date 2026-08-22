@@ -1,7 +1,0 @@
-Rename this file to:  openai-key.txt
-and replace this whole line with your OpenAI API key (nothing else in the file).
-
-Get a key at: https://platform.openai.com/api-keys
-
-openai-key.txt is gitignored, so your key stays on your machine.
-Without a key Prick still works — he just shouts wordlessly instead of speaking.
