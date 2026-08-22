@@ -128,8 +128,11 @@ ipcMain.on('prick-quit', () => app.quit());
 
 app.whenReady().then(() => {
   const n = voiceManifest ? Object.values(voiceManifest).reduce((a, b) => a + b, 0) : 0;
+  // print the exact folder, so a "no voice" is never a mystery about WHICH copy is running
+  console.log('[prick] running from : ' + __dirname);
+  console.log('[prick] looking for  : ' + VOICE_DIR);
   console.log(n ? '[prick] voice on — ' + n + ' lines'
-                : '[prick] no voice yet — run: node tools/generate-voice.js');
+                : '[prick] NO VOICE in that folder — run ./SETUP.sh here');
   createWindow();
   createTray();
   app.on('activate', () => {
