@@ -48,6 +48,25 @@ the full voice with **no API key, no account, no internet and no cost**. Only wh
 it needs a key, once.
 
 ### Generating the audio (one-off)
+
+**With your own ElevenLabs voice** (voice named `prickly cactus`, found automatically):
+1. Put your ElevenLabs key in **`elevenlabs-key.txt`** (gitignored).
+2. Check the cost first, generating nothing:
+   ```
+   node tools/generate-voice-elevenlabs.js --dry
+   ```
+3. Generate:
+   ```
+   node tools/generate-voice-elevenlabs.js
+   ```
+   ElevenLabs bills roughly 1 credit per character and the bank is ~51,000 characters, which
+   is more than a free month's allowance. Work through it in batches with `--limit`:
+   ```
+   node tools/generate-voice-elevenlabs.js --limit 9000
+   ```
+   Run that again whenever your allowance resets — it always resumes where it stopped.
+
+**Or with OpenAI** (preset voice `ash`):
 1. Put your OpenAI key in **`openai-key.txt`** (gitignored) or set `OPENAI_API_KEY`.
 2. Run it:
    ```
