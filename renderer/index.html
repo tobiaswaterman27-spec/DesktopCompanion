@@ -209,6 +209,10 @@ const ARM={ L:{g:gid("armL"),bk:gid("armLbk"),fk:gid("armLfk"),bg:gid("armLbg"),
 const armLayer={back:document.getElementById("armBack"),front:document.getElementById("armFront")};
 // only the FOREARM (fk,fg) moves layer; the bicep (bk,bg) always stays behind the body. The elbow
 // disc is a green joint fill that always sits on top of the bicep to hide the elbow seam.
+function setWholeArmLayer(w,front){const A=ARM[w];
+  const p=front?armLayer.front:A.g;
+  p.appendChild(A.bk); p.appendChild(A.fk); p.appendChild(A.bg); p.appendChild(A.fg); p.appendChild(A.disc);
+}
 function setForearmLayer(w,front){const A=ARM[w];
   if(front){ armLayer.front.appendChild(A.fk); armLayer.front.appendChild(A.fg); armLayer.front.appendChild(A.disc); }
   else { A.g.appendChild(A.bk);A.g.appendChild(A.fk);A.g.appendChild(A.bg);A.g.appendChild(A.fg);A.g.appendChild(A.disc); } }
@@ -222,6 +226,15 @@ const armOff={sL:0,eL:0,sR:0,eR:0};
 const armCur={sL:-8,eL:0,sR:8,eR:0}, armTgt={sL:-8,eL:0,sR:8,eR:0};
 const S_CLAMP=62, E_CLAMP=46;
 function updateArmTarget(){for(const k in moodArm)armTgt[k]=clamp(moodArm[k]+(armOff[k]||0), k[0]==="s"?-S_CLAMP:-E_CLAMP, k[0]==="s"?S_CLAMP:E_CLAMP);}
+// Angles that make an arm hang straight and limp, pointing up out of the shoulder:
+// straighten the elbow so the forearm continues the line of the bicep, then swing the
+// whole straight arm so it points up in body space (the body then hangs below the hand).
+function limpAngles(w){
+  const A=ARM[w];
+  const bicep=Math.atan2(A.elbow.y-A.shoulder.y, A.elbow.x-A.shoulder.x)*180/Math.PI;
+  const fore =Math.atan2(A.restH.y-A.elbow.y,   A.restH.x-A.elbow.x  )*180/Math.PI;
+  return { e: bicep-fore, s: -90-bicep };
+}
 const armOver={L:false,R:false}, armRoll={L:false,R:false}, armLyr={L:false,R:false};
 function applyArms(){for(const w of ["L","R"]){const A=ARM[w];
   // BOTH joints move: bicep swings the whole arm at the shoulder, forearm bends at the elbow.
@@ -242,11 +255,12 @@ function applyArms(){for(const w of ["L","R"]){const A=ARM[w];
   A.disc.setAttribute("d",`M${E.x.toFixed(1)} ${E.y.toFixed(1)} L${cx2.toFixed(1)} ${cy2.toFixed(1)}`);
   // Only the forearm crosses, and only over the BODY (hand entering the trunk's x-band). Each time
   // a forearm ENTERS that band, independently reroll front/behind -> not always the same arm/side.
+  if(held && grabPart===w){ A.disc.setAttribute("opacity","0"); continue; }  // held arm: whole arm is already up front
   const over=H.x>146 && H.x<254 && H.y<300;
   if(over && !armOver[w]) armRoll[w]=Math.random()<0.5;
   armOver[w]=over;
   const front=over && armRoll[w];
-  A.disc.setAttribute("opacity", front?"1":"0");   // cover only needed when A crosses in FRONT; hidden otherwise so it never touches the border in back mode
+  A.disc.setAttribute("opacity", front?"1":"0");   // cover only needed when A crosses in FRONT
   if(front!==armLyr[w]){ armLyr[w]=front; setForearmLayer(w,front); }}}
 
 /* ================= state setters ================= */
@@ -508,7 +522,7 @@ let held=false, pending=null, grabPart="body", grabOff={x:0,y:0};
 let hangA=0, hangV=0;                   // pendulum swing when held by an arm
 let curHist=[];
 let walkTgtX=null, walkTgtY=null, edgeShyT=0, stormUntil=0;
-let clicks=0, lastClickT=0;
+let clicks=0, lastClickT=0, shookT=0, hitT=0;
 let busyUntil=0, lastScream=0, lastT=performance.now();
 let ignoring=null, lastSentX=-1e9, lastSentY=-1e9;
 let BL=0,BR=0,BT=0,BB=0;                // his PAINTED extents inside the window
@@ -579,6 +593,7 @@ function beginGrab(p){
   held=true; grabbed=true; dmode="drag"; dragTier=-1; grabPart=p.part;
   grabOff.x=env.cursor.x-px; grabOff.y=env.cursor.y-py;
   hangA=bodyTilt; hangV=0; curHist=[]; vx=0; vy=0;
+  if(p.part==="L"||p.part==="R") setWholeArmLayer(p.part,true);
   anger=clamp(anger+0.4,0,1); scream(); bowlKick(4); busy(600);
   say("grabbed");
 }
@@ -588,7 +603,7 @@ function onClick(){
   lastClickT=now();
   anger=clamp(anger+0.45,0,1);
   setEye("angry"); setMouth("shout"); bowlKick(9); busy(1000);
-  say("clicked", true);
+  lastSpoke=-1e9; say("clicked");
   if(clicks>=4) setTimeout(stormOff,900);          // poke him enough and he storms off
 }
 
@@ -605,6 +620,7 @@ function stormOff(){
 endBody=function(){
   if(pending && !held){ pending=null; onClick(); return; }   // never moved -> that was a click
   if(!held) return;
+  if(grabPart==="L"||grabPart==="R"){ setWholeArmLayer(grabPart,false); armLyr[grabPart]=false; armOver[grabPart]=false; }
   held=false; grabbed=false; pending=null;
   const f=flick(), spd=Math.hypot(f.vx,f.vy);
   dmode="fly";
@@ -682,16 +698,19 @@ function desktopTick(){
     walkOn=false;
 
     if(grabPart==="L"||grabPart==="R"){
-      // dangling from the grabbed arm: it stretches up to your cursor and he swings under it
-      const A=ARM[grabPart], theta=(grabPart==="L")?48:-48;
-      armCur["s"+grabPart]=armTgt["s"+grabPart]=theta;
-      armCur["e"+grabPart]=armTgt["e"+grabPart]=0;
+      // Held by an arm: the arm goes LIMP and fully extended — elbow straightened out, the
+      // whole arm in one line, hand hanging directly under your cursor, body swinging beneath.
+      const A=ARM[grabPart], L=limpAngles(grabPart);
+      const theta=L.s;
+      armCur["s"+grabPart]=armTgt["s"+grabPart]=L.s;
+      armCur["e"+grabPart]=armTgt["e"+grabPart]=L.e;
       const hangTgt=clamp(-f.vx*0.03,-58,58);
       hangV+=(hangTgt-hangA)*44*dt; hangV-=hangV*6.5*dt;
       hangA=clamp(hangA+hangV*dt,-70,70);
       bodyTilt=bodyTiltTgt=hangA;
-      // put his hand exactly under your cursor: hand -> arm rotation -> body tilt -> screen
-      const H=rotPt(A.restH.x,A.restH.y,A.shoulder.x,A.shoulder.y,theta);
+      // put his hand exactly under your cursor: hand -> elbow bend -> shoulder swing -> tilt
+      const Hl=rotPt(A.restH.x,A.restH.y,A.elbow.x,A.elbow.y,L.e);
+      const H=rotPt(Hl.x,Hl.y,A.shoulder.x,A.shoulder.y,L.s);
       const Hw=rotPt(H.x,H.y,PIVX,PIVY,hangA);
       px=c.x-svgOffX-Hw.x*sc; py=c.y-svgOffY-Hw.y*sc;
       // the free arm flails
@@ -708,25 +727,32 @@ function desktopTick(){
     }
     const tier=intensity>0.62?2:(intensity>0.3?1:0);
     if(tier!==dragTier){ dragTier=tier; if(tier>=2) scream(); else dragFace(tier); busy(500); }
-    if(intensity>0.5 && t-lastScream>600) scream();       // shaken about -> keeps screaming
-    if(intensity>0.7) say("shaken");
+    // shaken about -> screams continuously for as long as you keep doing it,
+    // then drops an insult once you ease off
+    if(intensity>0.55){ scream(); if(!vSpeaking) bark("screams",120); shookT=t; }
+    else if(shookT && t-shookT>420){ shookT=0; lastSpoke=-1e9; say("shaken"); }
   }
 
   /* --- flying / falling --- */
   else if(dmode==="fly"){
     grabbed=true;
     vy+=GRAV*dt; px+=vx*dt; py+=vy*dt;
-    if(px<=minX){ px=minX; vx=Math.abs(vx)*0.5; bowlKick(6); scream(); bark(); }
-    if(px>=maxX){ px=maxX; vx=-Math.abs(vx)*0.5; bowlKick(6); scream(); bark(); }
-    if(py<=ceilY){ py=ceilY; vy=Math.abs(vy)*0.45; bowlKick(5); }
+    // walls hurt: "oof", then he tells you what he thinks of you
+    if(px<=minX){ px=minX; vx=Math.abs(vx)*0.5; bowlKick(6); scream(); bark("impacts",260); hitT=t; }
+    if(px>=maxX){ px=maxX; vx=-Math.abs(vx)*0.5; bowlKick(6); scream(); bark("impacts",260); hitT=t; }
+    if(py<=ceilY){ py=ceilY; vy=Math.abs(vy)*0.45; bowlKick(5); bark("impacts",260); hitT=t; }
     if(py>=floorY){
       py=floorY;
       if(vy>460){ vy=-vy*0.34; vx*=0.72; bowlKick(7); }
       else { vy=0; vx*=Math.pow(0.05,dt); }
       if(Math.abs(vx)<26&&Math.abs(vy)<40){ vx=0; vy=0; dmode="land"; edgeShyT=t+520;
-        setEye("dizzy"); setMouth("o"); busy(560); }
+        setEye("dizzy"); setMouth("o"); busy(560); bark("impacts",200); }
     }
-    if(dmode==="fly" && t-lastScream>500) scream();        // screams the whole way
+    // screaming lasts the whole flight, not just the launch
+    if(dmode==="fly"){
+      if(t-lastScream>400) scream();
+      if(!vSpeaking && Math.hypot(vx,vy)>260) bark("screams",140);
+    }
     bodyTiltTgt=clamp(-vx*0.02,-46,46);
     const lh=clamp(vx*0.04,-90,90), lv=clamp(vy*0.04,-90,90);
     armTgt.sL=clamp(-lh*0.6-lv*0.3,-S_CLAMP,S_CLAMP); armTgt.sR=clamp(-lh*0.6+lv*0.3,-S_CLAMP,S_CLAMP);
@@ -738,7 +764,7 @@ function desktopTick(){
   else if(dmode==="land"){
     bodyTiltTgt=0; walkOn=false; grabbed=true;
     if(t>edgeShyT){ dmode="idle"; grabbed=false; anger=clamp(anger,0.5,1);
-      setEye("angry"); setMouth("gritted"); busy(900); say("landed", true); }
+      setEye("angry"); setMouth("gritted"); busy(900); lastSpoke=-1e9; say("landed"); }
   }
 
   /* --- walking --- */
@@ -774,12 +800,11 @@ requestAnimationFrame(desktopTick);
    VOICE — plays the lines the main process has brewed, pitched up so he
    sounds like a small furious thing, with his mouth moving in time.
    ===================================================================== */
-const PITCH_SEMITONES = 7;     // +7 = 50% higher (1.5x). -12..+12; edit to taste.
-// Straight resampling is mathematically exact and completely clean, but it speeds him up
-// by the same 1.5x. So the voice is GENERATED slow and deliberate on purpose (see the
-// delivery note in voice.js) and the shift brings it back to a brisk, natural pace.
-// Flip this to true for pitch-only, at the cost of some phasiness in the audio.
-const KEEP_TIMING = false;
+const PITCH_SEMITONES = 11;    // +11 ~ double pitch. Silly but still intelligible.
+// true = pitch only, speed untouched. Verified at 1.91x pitch (target 1.888) with the
+// duration unchanged, so he goes properly squeaky WITHOUT gabbling — set false for the
+// chipmunk effect, which also speeds him up by the same amount.
+const KEEP_TIMING = true;
 const VOICE_GAP_MS = 2600;     // minimum quiet between lines
 
 let actx=null, vSrc=null, vAnalyser=null, vData=null;
@@ -830,6 +855,9 @@ function pitchUp(buf){
 }
 
 /* --- play a line and drive his mouth from how loud it is --- */
+speak=function(){};   // no speaking animation without actual speech
+const SHOUTY={screams:1,impacts:1,barks:1,shaken:1,flung:1,landed:1,edge:1,grabbed:1};
+let vShout=false;
 function playLine(audioBuf){
   const c=ac();
   try{ if(vSrc) vSrc.stop(); }catch(_){}
@@ -849,8 +877,12 @@ function voiceMouth(t){
   const rms=clamp(Math.sqrt(sum/vData.length)*3.2,0,1);
   if(t-vVisemeT>rand(70,140)){ vVisemeT=t; vViseme=VVIS[Math.floor(Math.random()*VVIS.length)]; }
   const p=mouthPreset(rms<0.06?"mbp":vViseme);
-  p.oRy*=0.35+rms*1.9; p.oRx*=0.75+rms*0.6; p.aOpen*=clamp(rms*2.4,0,1); p.speed=30;
+  // shouting lines throw the mouth wide open; talking lines stay conversational
+  const g=vShout?1:0;
+  p.oRy*=(0.35+g*0.5)+rms*(1.9+g*1.5); p.oRx*=(0.75+g*0.25)+rms*(0.6+g*0.5);
+  p.aOpen*=clamp(rms*(2.4+g*1.2),0,1); p.speed=30;
   mTgt=p;
+  if(vShout){ eTgt=eyePreset("wide"); } 
 }
 
 /* --- the line bank: pre-generated audio bundled with the app, so no key, no
@@ -871,29 +903,30 @@ async function say(situation, fallbackShout){
   if(now()-lastSpoke<VOICE_GAP_MS) return;
   // exclamations are short — he can bark one over the top of a longer gap
   const count = BANK && BANK[situation];
-  if(!count){                                    // no bank yet -> he just yells wordlessly
-    if(typeof fallbackShout==="boolean" && !grabbed) speak(fallbackShout);
-    return;
-  }
+  if(!count) return;                             // no audio -> he stays quiet (no fake mouth flapping)
   lastSpoke=now();
   try{
     const bytes=await OS.voiceClip(situation,pickIndex(situation,count));
     if(!bytes) throw 0;
+    vShout=!!SHOUTY[situation];
     const raw=await ac().decodeAudioData(new Uint8Array(bytes).buffer.slice(0));
     playLine(pitchUp(raw));
-  }catch(e){ if(typeof fallbackShout==="boolean" && !grabbed) speak(fallbackShout); }
+  }catch(e){}
 }
 
 // a quick shout — used mid-flight and on impacts, cuts across whatever he was saying
-async function bark(){
-  if(vMuted || !BANK || !BANK.exclamations) return;
-  if(now()-lastBark<900) return;
+// a short shout. gap is tiny so screaming can run back-to-back for as long as the
+// thing that's causing it lasts, and it cuts across whatever he was saying.
+async function bark(cat,gap){
+  cat=cat||"barks"; gap=gap||500;
+  if(vMuted || !BANK || !BANK[cat]) return;
+  if(now()-lastBark<gap) return;
   lastBark=now();
   try{
-    const bytes=await OS.voiceClip("exclamations",pickIndex("exclamations",BANK.exclamations));
+    const bytes=await OS.voiceClip(cat,pickIndex(cat,BANK[cat]));
     if(!bytes) return;
     const raw=await ac().decodeAudioData(new Uint8Array(bytes).buffer.slice(0));
-    playLine(pitchUp(raw));
+    vShout=true; playLine(pitchUp(raw));
   }catch(e){}
 }
 
@@ -903,7 +936,7 @@ autoTick=function(){
   if(dmode!=="idle"||held||now()<busyUntil||vSpeaking) return;
   setEye(eyeKeys[Math.floor(Math.random()*eyeKeys.length)]);
   setTimeout(()=>{ if(dmode==="idle"&&!held) setMouth(mouthKeys[Math.floor(Math.random()*mouthKeys.length)]); }, rand(80,420));
-  if(Math.random()<0.35) setTimeout(()=>{ if(dmode==="idle"&&!held&&!vSpeaking) speak(Math.random()<0.3); }, rand(200,600));
+  if(Math.random()<0.30) setTimeout(()=>{ if(dmode==="idle"&&!held&&!vSpeaking) say("idle"); }, rand(200,600));
 };
 auto=setInterval(()=>autoTick(), 2200);
 

@@ -17,11 +17,13 @@ const OUT = path.join(ROOT, 'assets', 'voice');
 
 const MODEL = 'gpt-4o-mini-tts';
 const VOICE = 'ash';
-// The app pitches this up 50%, which speeds it up by the same amount — so it is generated
-// deliberately slow and lands brisk and natural once shifted.
-const DELIVERY = 'Furious, sarcastic and smug. A small, short-tempered creature spitting the '
-  + 'words out through gritted teeth, rising into a shout. British. Speak slowly and '
-  + 'deliberately, unhurried, with weight on every word.';
+// The app raises the pitch WITHOUT changing the speed, so perform these at a natural pace.
+// Emotion is the whole point — a flat read ruins it.
+const DELIVERY = 'Shouting and absolutely furious. A tiny, short-tempered creature losing its '
+  + 'temper completely — spitting, exasperated, incredulous, sarcastic. Heavy emotion on every '
+  + 'line: snap, whine, groan and shout. Broad British accent, working class, rude and cheeky. '
+  + 'Never calm, never neutral, never polite. Match the energy to the punctuation — screams and '
+  + 'exclamations should be genuinely screamed at full volume.';
 const CONCURRENCY = 4;
 
 function key() {
