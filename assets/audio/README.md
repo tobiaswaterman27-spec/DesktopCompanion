@@ -16,3 +16,20 @@ Accepted: `.mp3` `.wav` `.ogg` `.m4a` `.webm` `.flac` `.aac` `.opus`
 Empty folders are fine — he just stays silent.
 
 Mute him any time from the tray icon.
+
+## Generating `noises/` with OpenAI
+
+`tools/generate-voice-openai.js` fills `noises/` for you — oofs, ows, grunts,
+groans and screams of varying length, spoken by OpenAI's highest-pitch male
+voice and pitched up further so he sounds properly unhinged. Run it on your
+own machine, never here:
+
+```bash
+export OPENAI_API_KEY=sk-...
+node tools/generate-voice-openai.js
+unset OPENAI_API_KEY
+```
+
+Needs `ffmpeg` on PATH. The key is read from your shell environment only —
+it's never written to a file and never committed. Once the files land in
+`noises/`, commit and push them like any other change.
