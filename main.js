@@ -6,6 +6,8 @@
 
 const { app, BrowserWindow, Tray, Menu, ipcMain, screen, nativeImage } = require('electron');
 const path = require('path');
+const fs = require('fs');
+const { pathToFileURL } = require('url');
 
 
 let win = null;
@@ -88,9 +90,37 @@ function createTray() {
       click: () => { if (win) { win.show(); win.setAlwaysOnTop(true, 'screen-saver'); } }
     },
     { type: 'separator' },
+    {
+      label: 'Mute',
+      type: 'checkbox',
+      checked: false,
+      click: (item) => { if (win) win.webContents.send('prick-command', item.checked ? 'mute-on' : 'mute-off'); }
+    },
+    { type: 'separator' },
     { label: 'Quit Prick', click: () => app.quit() }
   ]));
 }
+
+// ---- his voice ----
+// Whatever audio files you drop into assets/audio/noises and assets/audio/lines get used.
+// Names don't matter, count doesn't matter, and an empty folder just means he stays silent.
+const AUDIO_EXT = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.webm', '.flac', '.aac', '.opus']);
+
+function scanAudio(sub) {
+  const dir = path.join(__dirname, 'assets', 'audio', sub);
+  let names;
+  try { names = fs.readdirSync(dir); } catch (_) { return []; }
+  return names
+    .filter(n => AUDIO_EXT.has(path.extname(n).toLowerCase()))
+    .sort()
+    .map(n => pathToFileURL(path.join(dir, n)).href);
+}
+
+ipcMain.handle('prick-audio', () => {
+  const bank = { noises: scanAudio('noises'), lines: scanAudio('lines') };
+  console.log(`[prick] audio: ${bank.noises.length} noises, ${bank.lines.length} lines`);
+  return bank;
+});
 
 // ---- renderer -> OS ----
 ipcMain.on('prick-move', (_e, x, y) => {
@@ -104,6 +134,8 @@ ipcMain.on('prick-ignore', (_e, ignore) => {
 });
 
 ipcMain.on('prick-quit', () => app.quit());
+
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 app.whenReady().then(() => {
   console.log('[prick] running from ' + __dirname);

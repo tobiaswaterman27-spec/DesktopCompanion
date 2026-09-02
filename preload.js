@@ -7,5 +7,7 @@ contextBridge.exposeInMainWorld('prick', {
   onCommand: (cb) => ipcRenderer.on('prick-command', (_e, name) => cb(name)),
   move: (x, y) => ipcRenderer.send('prick-move', x, y),
   setIgnore: (ignore) => ipcRenderer.send('prick-ignore', ignore),
+  // {noises:[fileUrl...], lines:[fileUrl...]} — whatever is sitting in assets/audio
+  audio: () => ipcRenderer.invoke('prick-audio'),
   quit: () => ipcRenderer.send('prick-quit')
 });

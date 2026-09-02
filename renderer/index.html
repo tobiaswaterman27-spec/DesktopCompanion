@@ -532,7 +532,65 @@ OS.onCommand && OS.onCommand(n=>{
     walkTgtY=clamp(env.cursor.y-(BT+BB)/2,ceilY,floorY);
     dmode="walk"; walkOn=true; setEye("angry"); setMouth("gritted"); busy(900);
   }
+  if(n==="mute-on"){ SND.vol=0; for(const a of SND.live.slice()){ try{a.pause();}catch(_){} } SND.live.length=0; }
+  if(n==="mute-off"){ SND.vol=0.85; }
 });
+
+/* =====================================================================
+   HIS VOICE — drop-in, no filenames to remember.
+   Anything you put in assets/audio/noises  -> grunts, screams, "oof", "aargh"
+   Anything you put in assets/audio/lines   -> the insults he mutters at you
+   Empty folders = he just stays silent. Nothing to configure.
+   ===================================================================== */
+const SND = { noises:[], lines:[], live:[], bag:{noises:[],lines:[]}, vol:0.85,
+              lipT:0, lastLine:0, ready:false };
+
+if(OS.audio) OS.audio().then(a=>{ SND.noises=a.noises||[]; SND.lines=a.lines||[]; SND.ready=true; })
+                       .catch(()=>{ SND.ready=true; });
+
+// shuffle bag: he works through every clip before any of them repeats
+function pickClip(kind){
+  const src=SND[kind]; if(!src.length) return null;
+  let bag=SND.bag[kind];
+  if(!bag.length){ bag=SND.bag[kind]=src.slice();
+    for(let i=bag.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[bag[i],bag[j]]=[bag[j],bag[i]];} }
+  return bag.pop();
+}
+function talking(){ return SND.live.length>0; }
+function play(kind,vol){
+  const url=pickClip(kind); if(!url) return null;
+  if(SND.live.length>=2) return null;                 // never a pile-up of voices
+  const a=new Audio(url);
+  a.volume=clamp(SND.vol*(vol===undefined?1:vol),0,1);
+  const drop=()=>{ const i=SND.live.indexOf(a); if(i>=0) SND.live.splice(i,1); };
+  a.addEventListener("ended",drop); a.addEventListener("error",drop);
+  SND.live.push(a);
+  const pr=a.play(); if(pr&&pr.catch) pr.catch(drop);
+  return a;
+}
+// a yell only starts once the last one has finished, so holding him upside down
+// and shaking keeps him yelling for the whole time you keep doing it
+function yell(){ if(!talking()) play("noises",1); }
+// an insult, once he's stopped screaming — with a gap so he isn't a machine gun
+function insult(gap){
+  if(talking()) return;
+  const g=(gap===undefined?2600:gap);
+  if(now()-SND.lastLine<g) return;
+  if(play("lines",1)) SND.lastLine=now();
+}
+
+// his mouth only moves while a clip is actually playing
+const VIS_SHOUT=["shout","aa","ah","shout","oh"];
+const VIS_TALK=["ah","ee","oh","oo","cons","mbp","aa"];
+function lipSync(t){
+  if(!talking()){ return false; }
+  if(t>SND.lipT){
+    SND.lipT=t+rand(65,135);
+    const set=(anger>0.55||dmode==="fly"||held)?VIS_SHOUT:VIS_TALK;
+    setMouth(set[Math.floor(Math.random()*set.length)]);
+  }
+  return true;
+}
 
 /* ---------- is the real cursor on his actual shape? ---------- */
 function overHim(){
@@ -552,7 +610,7 @@ function flick(){ if(curHist.length<2) return {vx:0,vy:0};
   const a=curHist[0], b=curHist[curHist.length-1], dt=Math.max(0.02,(b.t-a.t)/1000);
   return {vx:(b.x-a.x)/dt, vy:(b.y-a.y)/dt}; }
 
-function scream(){ setEye("wide"); setMouth("shout"); lastScream=now(); }
+function scream(){ setEye("wide"); setMouth("shout"); lastScream=now(); yell(); }
 
 /* ---------- press: a click is a click, a hold is a grab ---------- */
 // capture phase so it still fires for the arms (their own handler stops propagation)
@@ -577,6 +635,7 @@ function beginGrab(p){
   hangA=bodyTilt; hangV=0; curHist=[]; vx=0; vy=0;
   if(p.part==="L"||p.part==="R") setWholeArmLayer(p.part,true);
   anger=clamp(anger+0.4,0,1); scream(); bowlKick(4); busy(600);
+  setTimeout(()=>{ if(held) insult(1800); }, rand(500,1100));
 }
 
 function onClick(){
@@ -584,6 +643,7 @@ function onClick(){
   lastClickT=now();
   anger=clamp(anger+0.45,0,1);
   setEye("angry"); setMouth("shout"); bowlKick(9); busy(1000);
+  yell(); setTimeout(()=>insult(1500), rand(420,900));
 
   if(clicks>=4) setTimeout(stormOff,900);          // poke him enough and he storms off
 }
@@ -595,6 +655,7 @@ function stormOff(){
   walkTgtY=floorY;
   dmode="walk"; walkOn=true; stormUntil=now()+3000;
   setEye("angry"); setMouth("gritted"); busy(2400);
+  insult(0);
 }
 
 endBody=function(){
@@ -630,6 +691,7 @@ function pickWalk(){
     if(r<0.42) pickWalk();
     else if(r<0.52){ setEye("half"); setMouth("sigh"); busy(700); }
     else if(r<0.60){ setEye("angry"); setMouth("gritted"); bowlKick(3); busy(600); }
+    else if(r<0.72){ setEye("angry"); busy(1400); insult(9000); }
   }
   lifeLoop(); }, rand(2600,6200)); })();
 
@@ -716,7 +778,7 @@ function desktopTick(){
     if(py<=ceilY){ py=ceilY; vy=Math.abs(vy)*0.45; bowlKick(5); }
     if(py>=floorY){
       py=floorY;
-      if(vy>460){ vy=-vy*0.34; vx*=0.72; bowlKick(7); }
+      if(vy>460){ vy=-vy*0.34; vx*=0.72; bowlKick(7); yell(); }
       else { vy=0; vx*=Math.pow(0.05,dt); }
       if(Math.abs(vx)<26&&Math.abs(vy)<40){ vx=0; vy=0; dmode="land"; edgeShyT=t+520;
         setEye("dizzy"); setMouth("o"); busy(560); }
@@ -733,7 +795,7 @@ function desktopTick(){
   else if(dmode==="land"){
     bodyTiltTgt=0; walkOn=false; grabbed=true;
     if(t>edgeShyT){ dmode="idle"; grabbed=false; anger=clamp(anger,0.5,1);
-      setEye("angry"); setMouth("gritted"); busy(900); }
+      setEye("angry"); setMouth("gritted"); busy(900); insult(1200); }
   }
 
   /* --- walking --- */
@@ -758,6 +820,8 @@ function desktopTick(){
     grabbed=false; walkOn=false; bodyTiltTgt=0;
     px=clamp(px,minX,maxX); py=clamp(py,ceilY,floorY);
   }
+
+  lipSync(t);   // mouth moves only while a clip is actually playing
 
   if(Math.abs(px-lastSentX)>0.5||Math.abs(py-lastSentY)>0.5){
     lastSentX=px; lastSentY=py; OS.move && OS.move(px,py);
