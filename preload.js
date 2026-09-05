@@ -9,5 +9,8 @@ contextBridge.exposeInMainWorld('prick', {
   setIgnore: (ignore) => ipcRenderer.send('prick-ignore', ignore),
   // {noises:[fileUrl...], lines:[fileUrl...]} — whatever is sitting in assets/audio
   audio: () => ipcRenderer.invoke('prick-audio'),
+  // asks OpenAI for a real, situation-specific line in the background;
+  // resolves {url,text} if a key is set and it worked, otherwise null
+  generateLine: (ctx) => ipcRenderer.invoke('prick-generate-line', ctx),
   quit: () => ipcRenderer.send('prick-quit')
 });

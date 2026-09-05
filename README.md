@@ -36,6 +36,12 @@ every clip before repeating any of them. Add ten or two hundred; there's nothing
 configure. Empty folders just mean he stays silent. His mouth only moves while a clip
 is actually playing. Mute him from the tray icon.
 
+**Optional — live lines while he's running:** set `OPENAI_API_KEY` before
+`npm start` and every insult he plays instantly from `lines/` gets followed up
+seconds later with a real one, written for whatever just happened, then
+thrown away instead of played if the moment's already passed. No key set?
+Nothing breaks — he just sticks to the placeholders.
+
 Details in [`assets/audio/README.md`](assets/audio/README.md).
 
 ## Build a double-click app
@@ -54,6 +60,7 @@ Output lands in `dist/`.
 
 Done: transparent always-on-top window, per-pixel click-through, whole-screen roaming
 with real edge contact, grab/fling physics, limp-arm dragging, cursor tracking, anger
-that builds and boils over, and drop-in audio.
+that builds and boils over, drop-in audio, and live OpenAI-generated lines with
+instant placeholder fallback so he's never silent while waiting.
 
 Next: the behaviour Director — longer, varied activities instead of one-off reactions.

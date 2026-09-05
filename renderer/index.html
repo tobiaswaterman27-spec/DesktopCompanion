@@ -571,12 +571,34 @@ function play(kind,vol){
 // a yell only starts once the last one has finished, so holding him upside down
 // and shaking keeps him yelling for the whole time you keep doing it
 function yell(){ if(!talking()) play("noises",1); }
-// an insult, once he's stopped screaming — with a gap so he isn't a machine gun
-function insult(gap){
+// an insult, once he's stopped screaming — with a gap so he isn't a machine gun.
+// He plays a placeholder INSTANTLY (no dead air), then quietly asks OpenAI for a
+// real, situation-specific line in the background. If it comes back in time and
+// the scenario still fits, that becomes a bonus follow-up remark; if the moment's
+// passed, it's dropped without ever being heard.
+function insult(gap,situation){
   if(talking()) return;
   const g=(gap===undefined?2600:gap);
   if(now()-SND.lastLine<g) return;
   if(play("lines",1)) SND.lastLine=now();
+  requestLiveLine(situation||"idle");
+}
+
+function requestLiveLine(situation){
+  if(!OS.generateLine) return;
+  const snap={dmode,held,t:now()};
+  OS.generateLine({situation}).then(res=>{
+    if(!res) return;                                            // no key, or it failed — placeholder already said his piece
+    const stillFits = now()-snap.t<8000 && dmode===snap.dmode && held===snap.held && !talking();
+    if(!stillFits) return;                                      // scenario moved on while he was "thinking" — drop it, never played
+    if(SND.live.length>=2) return;
+    const a=new Audio(res.url);
+    a.volume=SND.vol;
+    const drop=()=>{ const i=SND.live.indexOf(a); if(i>=0) SND.live.splice(i,1); };
+    a.addEventListener("ended",drop); a.addEventListener("error",drop);
+    SND.live.push(a); SND.lastLine=now();
+    const pr=a.play(); if(pr&&pr.catch) pr.catch(drop);
+  }).catch(()=>{});
 }
 
 // his mouth only moves while a clip is actually playing
@@ -635,7 +657,7 @@ function beginGrab(p){
   hangA=bodyTilt; hangV=0; curHist=[]; vx=0; vy=0;
   if(p.part==="L"||p.part==="R") setWholeArmLayer(p.part,true);
   anger=clamp(anger+0.4,0,1); scream(); bowlKick(4); busy(600);
-  setTimeout(()=>{ if(held) insult(1800); }, rand(500,1100));
+  setTimeout(()=>{ if(held) insult(1800,"grabbed"); }, rand(500,1100));
 }
 
 function onClick(){
@@ -643,7 +665,7 @@ function onClick(){
   lastClickT=now();
   anger=clamp(anger+0.45,0,1);
   setEye("angry"); setMouth("shout"); bowlKick(9); busy(1000);
-  yell(); setTimeout(()=>insult(1500), rand(420,900));
+  yell(); setTimeout(()=>insult(1500,"clicked"), rand(420,900));
 
   if(clicks>=4) setTimeout(stormOff,900);          // poke him enough and he storms off
 }
@@ -655,7 +677,7 @@ function stormOff(){
   walkTgtY=floorY;
   dmode="walk"; walkOn=true; stormUntil=now()+3000;
   setEye("angry"); setMouth("gritted"); busy(2400);
-  insult(0);
+  insult(0,"stormoff");
 }
 
 endBody=function(){
@@ -691,7 +713,7 @@ function pickWalk(){
     if(r<0.42) pickWalk();
     else if(r<0.52){ setEye("half"); setMouth("sigh"); busy(700); }
     else if(r<0.60){ setEye("angry"); setMouth("gritted"); bowlKick(3); busy(600); }
-    else if(r<0.72){ setEye("angry"); busy(1400); insult(9000); }
+    else if(r<0.72){ setEye("angry"); busy(1400); insult(9000,"idle"); }
   }
   lifeLoop(); }, rand(2600,6200)); })();
 
@@ -795,7 +817,7 @@ function desktopTick(){
   else if(dmode==="land"){
     bodyTiltTgt=0; walkOn=false; grabbed=true;
     if(t>edgeShyT){ dmode="idle"; grabbed=false; anger=clamp(anger,0.5,1);
-      setEye("angry"); setMouth("gritted"); busy(900); insult(1200); }
+      setEye("angry"); setMouth("gritted"); busy(900); insult(1200,"landed"); }
   }
 
   /* --- walking --- */
