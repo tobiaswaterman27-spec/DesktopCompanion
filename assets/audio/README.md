@@ -33,3 +33,18 @@ unset OPENAI_API_KEY
 Needs `ffmpeg` on PATH. The key is read from your shell environment only —
 it's never written to a file and never committed. Once the files land in
 `noises/`, commit and push them like any other change.
+
+## Generating `lines/` with OpenAI
+
+`tools/generate-lines-openai.js` does the same thing for `lines/` — 80 short,
+sweary insults, same voice, pitched up a bit less so they stay intelligible
+as speech instead of pure noise:
+
+```bash
+export OPENAI_API_KEY=sk-...
+node tools/generate-lines-openai.js
+unset OPENAI_API_KEY
+```
+
+Same rules: needs `ffmpeg`, key never touches a file, commit the results
+into `lines/` once they're generated.
