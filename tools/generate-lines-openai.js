@@ -23,7 +23,7 @@ if (!KEY) {
 
 const VOICE = 'ash';          // highest-pitched male OpenAI voice
 const MODEL = 'gpt-4o-mini-tts';
-const PITCH_UP = 1.35;        // less extreme than the noises — these need to stay intelligible
+const PITCH_UP = 1.1;         // less extreme than the noises — these need to stay intelligible
 
 const OUT_DIR = path.join(__dirname, '..', 'assets', 'audio', 'lines');
 const RAW_DIR = path.join(OUT_DIR, '_raw');
