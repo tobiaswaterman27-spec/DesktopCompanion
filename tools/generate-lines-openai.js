@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Generates Prick's insult bank with OpenAI TTS, then pitches every clip up
-// so he sounds properly wound-up while staying intelligible.
+// slightly so he sounds a bit brighter while staying intelligible.
 //
 // Run locally, never here:
 //   export OPENAI_API_KEY=sk-...
-//   node tools/generate-lines-openai.js
+//   node tools/generate-lines-openai.js          // generates all of them
+//   node tools/generate-lines-openai.js 12       // regenerates only #012
 //   unset OPENAI_API_KEY
 //
 // Needs ffmpeg on PATH (sudo apt install ffmpeg / brew install ffmpeg).
@@ -23,7 +24,7 @@ if (!KEY) {
 
 const VOICE = 'ash';          // highest-pitched male OpenAI voice
 const MODEL = 'gpt-4o-mini-tts';
-const PITCH_UP = 1.1;         // less extreme than the noises — these need to stay intelligible
+const PITCH_UP = 0.98;        // barely below natural — these need to stay easy to understand
 
 const OUT_DIR = path.join(__dirname, '..', 'assets', 'audio', 'lines');
 const RAW_DIR = path.join(OUT_DIR, '_raw');
@@ -88,28 +89,43 @@ function pitchShift(rawPath, outPath, factor) {
   if (r.status !== 0) throw new Error(`ffmpeg failed on ${rawPath}: ${r.stderr}`);
 }
 
+async function generateOne(i) {
+  const text = LINES[i];
+  const id = pad(i + 1, 3);
+  const raw = path.join(RAW_DIR, `line_${id}.mp3`);
+  const out = path.join(OUT_DIR, `line_${id}.mp3`);
+  process.stdout.write(`  [${id}/${pad(LINES.length, 3)}] "${text}"... `);
+  try {
+    await ttsToFile(text, raw);
+    pitchShift(raw, out, PITCH_UP);
+    console.log('done');
+  } catch (err) {
+    console.log('FAILED: ' + err.message);
+  }
+}
+
 async function main() {
   fs.mkdirSync(RAW_DIR, { recursive: true });
   fs.mkdirSync(OUT_DIR, { recursive: true });
 
-  console.log(`Generating ${LINES.length} lines with voice "${VOICE}", then pitching up ${PITCH_UP}x...`);
-  for (let i = 0; i < LINES.length; i++) {
-    const text = LINES[i];
-    const id = pad(i + 1, 3);
-    const raw = path.join(RAW_DIR, `line_${id}.mp3`);
-    const out = path.join(OUT_DIR, `line_${id}.mp3`);
-    process.stdout.write(`  [${id}/${pad(LINES.length, 3)}] "${text}"... `);
-    try {
-      await ttsToFile(text, raw);
-      pitchShift(raw, out, PITCH_UP);
-      console.log('done');
-    } catch (err) {
-      console.log('FAILED: ' + err.message);
+  const onlyArg = process.argv[2];
+  if (onlyArg) {
+    const idx = parseInt(onlyArg, 10) - 1;
+    if (isNaN(idx) || idx < 0 || idx >= LINES.length) {
+      console.error(`Give a number from 1 to ${LINES.length}.`);
+      process.exit(1);
     }
+    console.log(`Regenerating line #${onlyArg} only...`);
+    await generateOne(idx);
+  } else {
+    console.log(`Generating ${LINES.length} lines with voice "${VOICE}", then pitching up ${PITCH_UP}x...`);
+    for (let i = 0; i < LINES.length; i++) await generateOne(i);
   }
+
   fs.rmSync(RAW_DIR, { recursive: true, force: true });
   console.log(`\nDone. Files are in ${OUT_DIR}`);
-  console.log('Now: git add assets/audio/lines && git commit -m "add lines" && git push');
+  console.log('Listen to them — if any sound wrong, note the number and run:');
+  console.log('node tools/generate-lines-openai.js <number>');
   console.log('Then: unset OPENAI_API_KEY');
 }
 

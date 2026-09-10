@@ -285,6 +285,7 @@ let bodyTilt=0, transX=0, transY=0;        // rendered body offsets (deg, px, px
 let bodyTiltTgt=0, transXTgt=0, transYTgt=0;
 let angVel=0, velX=0, velY=0, lieTilt=0, downT=0, kick=0;   // kick = reaction tilt impulse from the bowl
 let leanCur=0, leanTgt=0, leanSide=1;                        // leanTgt = big dramatic lean for energetic moods
+let walkPhase=0;                                             // resets to 0 each time walking starts, so the bob never jump-cuts
 const PIVX=200, PIVY=438;                   // pivot at base -> head & pot lean the SAME way
 function bowlKick(scale){ if(mode==="idle") kick=clamp(kick+(Math.random()<.5?-1:1)*scale,-16,16); }
 
@@ -341,8 +342,11 @@ function frame(now){
   }
   let extraTilt=0, extraY=0;
   if(mode==="idle"){
-    if(walkOn){ extraTilt=9*Math.sin(t*4.7); extraY=-Math.abs(Math.sin(t*4.7))*3.5; }
-    else { extraTilt=0; }   // idle tilt removed
+    // a phase accumulator, not the absolute clock — so the very first frame of a walk
+    // always starts the bob at 0 and grows smoothly, instead of jump-cutting to
+    // whatever phase the absolute clock happened to be at
+    if(walkOn){ walkPhase+=dt*4.7; extraTilt=9*Math.sin(walkPhase); extraY=-Math.abs(Math.sin(walkPhase))*3.5; }
+    else { walkPhase=0; extraTilt=0; }   // idle tilt removed
   }
   const tilt=bodyTilt+extraTilt;
   bodyG.setAttribute("transform",
@@ -394,7 +398,12 @@ function trackVel(cx,cy,now){ const dt=Math.max(0.008,(now-plastT)/1000);
 function flickVel(){ if(hist.length<2) return {vx:0,vy:0};
   const a=hist[0], b=hist[hist.length-1], dt=Math.max(0.02,(b.t-a.t)/1000);
   return {vx:(b.x-a.x)/dt, vy:(b.y-a.y)/dt}; }
-function dragFace(tier){ if(tier>=2){setEye("angry");setMouth("shout");}
+function dragFace(tier){
+  if(talking()){                            // don't yank the mouth away from lip-sync mid-speech
+    if(tier>=2) setEye("angry"); else if(tier>=1) setEye("angry"); else setEye("squint");
+    return;
+  }
+  if(tier>=2){setEye("angry");setMouth("shout");}
   else if(tier>=1){setEye("angry");setMouth("gritted");}
   else {setEye("squint");setMouth("grimace");} }
 
@@ -504,6 +513,7 @@ let dmode="idle";                       // idle | walk | drag | fly | land
 let minX=0, maxX=0, ceilY=0, floorY=0;
 let held=false, pending=null, grabPart="body", grabOff={x:0,y:0};
 let hangA=0, hangV=0;                   // pendulum swing when held by an arm
+let prevCx=null;                        // last frame's real cursor x, for a responsive per-frame swing drive
 let curHist=[];
 let walkTgtX=null, walkTgtY=null, edgeShyT=0, stormUntil=0;
 let clicks=0, lastClickT=0, shookT=0;
@@ -557,10 +567,18 @@ function pickClip(kind){
   return bag.pop();
 }
 function talking(){ return SND.live.length>0; }
+function talkingKind(kind){ return SND.live.some(a=>a.__kind===kind); }
+// stops whatever's currently playing outright — used when a noise needs to
+// cut in over a line that's still going (he hit a wall, got grabbed, etc.)
+function stopTalking(){
+  for(const a of SND.live.slice()){ try{a.pause();}catch(_){} }
+  SND.live.length=0;
+}
 function play(kind,vol){
   const url=pickClip(kind); if(!url) return null;
   if(SND.live.length>=2) return null;                 // never a pile-up of voices
   const a=new Audio(url);
+  a.__kind=kind;
   a.volume=clamp(SND.vol*(vol===undefined?1:vol),0,1);
   const drop=()=>{ const i=SND.live.indexOf(a); if(i>=0) SND.live.splice(i,1); };
   a.addEventListener("ended",drop); a.addEventListener("error",drop);
@@ -568,9 +586,14 @@ function play(kind,vol){
   const pr=a.play(); if(pr&&pr.catch) pr.catch(drop);
   return a;
 }
-// a yell only starts once the last one has finished, so holding him upside down
-// and shaking keeps him yelling for the whole time you keep doing it
-function yell(){ if(!talking()) play("noises",1); }
+// a yell only starts once the last SCREAM has finished (so continuous shaking
+// doesn't stack overlapping screams), but it always cuts off a LINE that's still
+// talking — a wall hit or a grab takes priority over whatever he was saying
+function yell(){
+  if(talkingKind("noises")) return;
+  stopTalking();
+  play("noises",1);
+}
 // an insult, once he's stopped screaming — with a gap so he isn't a machine gun.
 // He plays a placeholder INSTANTLY (no dead air), then quietly asks OpenAI for a
 // real, situation-specific line in the background. If it comes back in time and
@@ -593,6 +616,7 @@ function requestLiveLine(situation){
     if(!stillFits) return;                                      // scenario moved on while he was "thinking" — drop it, never played
     if(SND.live.length>=2) return;
     const a=new Audio(res.url);
+    a.__kind="lines";
     a.volume=SND.vol;
     const drop=()=>{ const i=SND.live.indexOf(a); if(i>=0) SND.live.splice(i,1); };
     a.addEventListener("ended",drop); a.addEventListener("error",drop);
@@ -601,11 +625,18 @@ function requestLiveLine(situation){
   }).catch(()=>{});
 }
 
-// his mouth only moves while a clip is actually playing
+// his mouth only moves while a clip is actually playing, and snaps back to a
+// resting expression the instant it stops — never left hanging on the last shape
 const VIS_SHOUT=["shout","aa","ah","shout","oh"];
 const VIS_TALK=["ah","ee","oh","oo","cons","mbp","aa"];
+let wasTalking=false;
+function restingMouth(){ setMouth(anger>0.4?"gritted":"smug"); }
 function lipSync(t){
-  if(!talking()){ return false; }
+  if(!talking()){
+    if(wasTalking){ wasTalking=false; restingMouth(); }
+    return false;
+  }
+  wasTalking=true;
   if(t>SND.lipT){
     SND.lipT=t+rand(65,135);
     const set=(anger>0.55||dmode==="fly"||held)?VIS_SHOUT:VIS_TALK;
@@ -711,8 +742,8 @@ function pickWalk(){
   if(dmode==="idle" && !held && now()>busyUntil){
     const r=Math.random();
     if(r<0.42) pickWalk();
-    else if(r<0.52){ setEye("half"); setMouth("sigh"); busy(700); }
-    else if(r<0.60){ setEye("angry"); setMouth("gritted"); bowlKick(3); busy(600); }
+    else if(r<0.52){ setEye("half"); if(!talking())setMouth("sigh"); busy(700); }
+    else if(r<0.60){ setEye("angry"); if(!talking())setMouth("gritted"); bowlKick(3); busy(600); }
     else if(r<0.72){ setEye("angry"); busy(1400); insult(9000,"idle"); }
   }
   lifeLoop(); }, rand(2600,6200)); })();
@@ -728,6 +759,8 @@ function desktopTick(){
   if(!env||!started) return;
   const t=now(), dt=Math.min(0.05,(t-lastT)/1000); lastT=t;
   const c=env.cursor, w=env.work;
+  const cvx=(prevCx===null)?0:clamp((c.x-prevCx)/Math.max(dt,0.001),-4000,4000);   // real per-frame cursor velocity
+  prevCx=c.x;
   pushCur(); measureBody();
 
   // limits come from his PAINTED shape, so he really touches the screen edges
@@ -763,9 +796,12 @@ function desktopTick(){
       const theta=L.s;
       armCur["s"+grabPart]=armTgt["s"+grabPart]=L.s;
       armCur["e"+grabPart]=armTgt["e"+grabPart]=L.e;
-      const hangTgt=clamp(-f.vx*0.03,-58,58);
-      hangV+=(hangTgt-hangA)*44*dt; hangV-=hangV*6.5*dt;
-      hangA=clamp(hangA+hangV*dt,-70,70);
+      // a real pendulum driven by the actual cursor motion (not a laggy averaged
+      // flick), soft enough to visibly swing and overshoot instead of snapping —
+      // this is the whole-body ragdoll: he tilts and trails as your hand tows him
+      const hangTgt=clamp(-cvx*0.09,-65,65);
+      hangV+=(hangTgt-hangA)*20*dt; hangV-=hangV*3.2*dt;
+      hangA=clamp(hangA+hangV*dt,-72,72);
       bodyTilt=bodyTiltTgt=hangA;
       // put his hand exactly under your cursor: hand -> elbow bend -> shoulder swing -> tilt
       const Hl=rotPt(A.restH.x,A.restH.y,A.elbow.x,A.elbow.y,L.e);
@@ -856,7 +892,7 @@ if(auto){ clearInterval(auto); auto=null; }
 autoTick=function(){
   if(dmode!=="idle"||held||now()<busyUntil) return;
   setEye(eyeKeys[Math.floor(Math.random()*eyeKeys.length)]);
-  setTimeout(()=>{ if(dmode==="idle"&&!held) setMouth(mouthKeys[Math.floor(Math.random()*mouthKeys.length)]); }, rand(80,420));
+  setTimeout(()=>{ if(dmode==="idle"&&!held&&!talking()) setMouth(mouthKeys[Math.floor(Math.random()*mouthKeys.length)]); }, rand(80,420));
 };
 auto=setInterval(()=>autoTick(), 2200);
 

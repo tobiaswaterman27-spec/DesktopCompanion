@@ -206,7 +206,7 @@ ipcMain.handle('prick-generate-line', async (_e, ctx) => {
     const rawPath = path.join(dir, `${id}_raw.mp3`);
     const outPath = path.join(dir, `${id}.mp3`);
     fs.writeFileSync(rawPath, buf);
-    const pitched = pitchUpFile(rawPath, outPath, 1.1);
+    const pitched = pitchUpFile(rawPath, outPath, 0.98);
     const finalPath = pitched ? outPath : rawPath;
     setTimeout(() => {
       try { fs.unlinkSync(rawPath); } catch (_) {}
